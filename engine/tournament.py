@@ -1,0 +1,386 @@
+"""Круговой турнир (round-robin): расписание, матчи, таблица, протокол.
+
+Турнир — это надстройка над ``Match``. Он не рисует и не зависит от pygame:
+его можно прогонять мгновенно в консоли или по шагам из интерфейса.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable, List, Optional, Sequence, Tuple
+
+from . import config
+from .loader import TeamSpec
+from .match import Match, MatchResult
+
+
+# ---------------------------------------------------------------------------
+# Расписание
+# ---------------------------------------------------------------------------
+@dataclass
+class Fixture:
+    """Одна пара команд в расписании."""
+
+    index: int
+    round_index: int
+    team_a: TeamSpec
+    team_b: TeamSpec
+    result: Optional[MatchResult] = None
+
+    @property
+    def played(self) -> bool:
+        return self.result is not None
+
+    def label(self) -> str:
+        if self.result is None:
+            return f"{self.team_a.name} — {self.team_b.name}"
+        return (f"{self.team_a.name} {self.result.score[0]}:{self.result.score[1]} "
+                f"{self.team_b.name}")
+
+
+def make_round_robin(teams: Sequence[TeamSpec]) -> List[Fixture]:
+    """Строит расписание «каждый с каждым» один раз (метод круга).
+
+    Если команд нечётное количество, в каждом круге одна команда отдыхает.
+    Пары внутри одного круга можно играть параллельно, но турнир проводит
+    их последовательно — так проще показывать и сохранять протокол.
+    """
+    team_list = list(teams)
+    if len(team_list) < 2:
+        return []
+
+    # Для нечётного числа добавляем фиктивную команду (bye).
+    roster: List[Optional[TeamSpec]] = list(team_list)
+    if len(roster) % 2 == 1:
+        roster.append(None)
+
+    n = len(roster)
+    fixtures: List[Fixture] = []
+    index = 0
+    for round_index in range(n - 1):
+        for slot in range(n // 2):
+            first = roster[slot]
+            second = roster[n - 1 - slot]
+            if first is None or second is None:
+                continue
+            # Меняем порядок пар в разных кругах, чтобы «первая» команда
+            # не всегда была одной и той же.
+            if (round_index + slot) % 2 == 1:
+                first, second = second, first
+            fixtures.append(Fixture(index=index, round_index=round_index + 1,
+                                    team_a=first, team_b=second))
+            index += 1
+        # Поворот всех, кроме первого элемента.
+        roster = [roster[0]] + [roster[-1]] + roster[1:-1]
+    return fixtures
+
+
+# ---------------------------------------------------------------------------
+# Таблица
+# ---------------------------------------------------------------------------
+@dataclass
+class Standing:
+    name: str
+    played: int = 0
+    wins: int = 0
+    draws: int = 0
+    losses: int = 0
+    rounds_won: int = 0
+    rounds_lost: int = 0
+    points: int = 0
+
+    @property
+    def round_diff(self) -> int:
+        return self.rounds_won - self.rounds_lost
+
+    def as_row(self) -> str:
+        return (f"{self.name:<22} {self.played:>2} {self.wins:>2} {self.draws:>2} "
+                f"{self.losses:>2} {self.rounds_won:>3}:{self.rounds_lost:<3} "
+                f"{self.round_diff:>+4} {self.points:>3}")
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "played": self.played,
+            "wins": self.wins,
+            "draws": self.draws,
+            "losses": self.losses,
+            "rounds_won": self.rounds_won,
+            "rounds_lost": self.rounds_lost,
+            "round_diff": self.round_diff,
+            "points": self.points,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Турнир
+# ---------------------------------------------------------------------------
+class Tournament:
+    """Последовательный round-robin: по одному матчу за раз.
+
+    Режимы скорости задаются снаружи: интерфейс вызывает ``update(dt, speed)``,
+    где ``speed`` — 1, 2, 5 или строка ``"instant"``. В мгновенном режиме
+    турнир сам доигрывает матч (и переходит к следующему) за отведённое
+    реальное время, чтобы окно не «замирало».
+    """
+
+    def __init__(
+        self,
+        teams: Sequence[TeamSpec],
+        team_size: int = config.DEFAULT_TEAM_SIZE,
+        seed: Optional[int] = None,
+    ):
+        if len(teams) < 2:
+            raise ValueError("для турнира нужно минимум две команды")
+        self.teams: List[TeamSpec] = list(teams)
+        self.team_size = int(team_size)
+        self.seed = int(seed if seed is not None else int(time.time()) % 1_000_000)
+        self.fixtures: List[Fixture] = make_round_robin(self.teams)
+        self.index = 0
+        self.match: Optional[Match] = None
+        self.current: Optional[Fixture] = None
+        self.match_finished = False
+        self.intermission = 0.0
+        self.finished = False
+        self.standings: dict[str, Standing] = {
+            team.name: Standing(team.name) for team in self.teams
+        }
+        self.protocol_path: Optional[Path] = None
+        self._accumulator = 0.0
+        self._rounds_done = 0
+        self.started_at = time.time()
+
+    # ------------------------------------------------------------------
+    # Матчи
+    # ------------------------------------------------------------------
+    @property
+    def total_matches(self) -> int:
+        return len(self.fixtures)
+
+    @property
+    def played_matches(self) -> int:
+        return sum(1 for fixture in self.fixtures if fixture.played)
+
+    def _start_next(self) -> None:
+        if self.index >= len(self.fixtures):
+            self._finish_tournament()
+            return
+        fixture = self.fixtures[self.index]
+        self.current = fixture
+        self.match = Match(
+            fixture.team_a,
+            fixture.team_b,
+            team_size=self.team_size,
+            seed=self.seed + self.index * 7919,
+        )
+        self.match_finished = False
+        self.intermission = 0.0
+
+    def _record_finish(self) -> None:
+        if self.match is None or self.current is None or self.current.played:
+            return
+        result = self.match.result()
+        self.current.result = result
+        self._apply_result(self.current)
+        self.match_finished = True
+        self.intermission = 1.2
+        self._rounds_done += 1
+
+    def _apply_result(self, fixture: Fixture) -> None:
+        result = fixture.result
+        if result is None:
+            return
+        score_a, score_b = result.score
+        row_a = self.standings[fixture.team_a.name]
+        row_b = self.standings[fixture.team_b.name]
+        for row, own, other, is_a in (
+            (row_a, score_a, score_b, True),
+            (row_b, score_b, score_a, False),
+        ):
+            row.played += 1
+            row.rounds_won += own
+            row.rounds_lost += other
+            if own > other:
+                row.wins += 1
+                row.points += 3
+            elif own == other:
+                row.draws += 1
+                row.points += 1
+            else:
+                row.losses += 1
+
+    def _finish_tournament(self) -> None:
+        if self.finished:
+            return
+        if self.match is not None and not self.match_finished and self.match.finished:
+            self._record_finish()
+        self.finished = True
+        self.match_finished = False
+        self.match = None
+        self.current = None
+        self._save_protocol()
+
+    def _end_intermission(self) -> None:
+        if self.match is not None:
+            self.match.close()
+        self.match = None
+        self.current = None
+        self.match_finished = False
+        self.intermission = 0.0
+        self.index += 1
+        if self.index >= len(self.fixtures):
+            self._finish_tournament()
+        else:
+            self._start_next()
+
+    # ------------------------------------------------------------------
+    # Продвижение
+    # ------------------------------------------------------------------
+    def step(self) -> None:
+        """Один тик текущего матча (или смена матча)."""
+        if self.finished:
+            return
+        if self.match_finished:
+            return
+        if self.match is None:
+            self._start_next()
+            return
+        self.match.tick()
+        if self.match.finished:
+            self._record_finish()
+
+    def update(self, real_dt: float, speed=1) -> None:
+        """Продвигает турнир. ``speed``: 1/2/5 или "instant"."""
+        if self.finished:
+            return
+
+        if speed == "instant" or speed == 0:
+            self._instant_step()
+            return
+
+        if self.match_finished:
+            self.intermission -= real_dt
+            if self.intermission <= 0:
+                self._end_intermission()
+            return
+
+        if self.match is None:
+            self._start_next()
+            return
+
+        factor = float(speed)
+        self._accumulator += max(0.0, real_dt) * factor
+        ticks = int(self._accumulator / config.TICK_DT)
+        if ticks <= 0:
+            return
+        ticks = min(ticks, config.MAX_TICKS_PER_FRAME)
+        self._accumulator -= ticks * config.TICK_DT
+        for _ in range(ticks):
+            if self.match_finished or self.finished:
+                break
+            self.step()
+
+    def _instant_step(self, budget: float = 0.045) -> None:
+        """Считает турнир без пауз, но не дольше ``budget`` секунд."""
+        deadline = time.perf_counter() + budget
+        while not self.finished and time.perf_counter() < deadline:
+            if self.match_finished:
+                # В мгновенном режиме пауза между матчами не нужна.
+                self.intermission = 0.0
+                self._end_intermission()
+                continue
+            if self.match is None:
+                self._start_next()
+                continue
+            self.match.tick()
+            if self.match.finished:
+                self._record_finish()
+
+    def run_instant(self) -> None:
+        """Прогоняет весь турнир до конца (для консоли/тестов)."""
+        guard = 0
+        while not self.finished and guard < 100000:
+            self._instant_step(budget=2.0)
+            guard += 1
+
+    # ------------------------------------------------------------------
+    # Итоги
+    # ------------------------------------------------------------------
+    def sorted_standings(self) -> List[Standing]:
+        return sorted(
+            self.standings.values(),
+            key=lambda row: (-row.points, -row.round_diff, -row.rounds_won,
+                             row.name.lower()),
+        )
+
+    def winner(self) -> Optional[Standing]:
+        rows = self.sorted_standings()
+        return rows[0] if rows else None
+
+    def protocol_text(self) -> str:
+        stamp = time.strftime("%d.%m.%Y %H:%M", time.localtime(self.started_at))
+        lines = [
+            "ТУРНИР TOP-DOWN TACTICS",
+            f"Дата: {stamp}",
+            f"Формат: round-robin (каждый с каждым), BO1, до {config.WINS_TO_WIN} побед, "
+            f"максимум {config.MATCH_MAX_ROUNDS} раундов",
+            f"Состав команд: {self.team_size} бота",
+            "",
+            "РЕЗУЛЬТАТЫ МАТЧЕЙ",
+        ]
+        for fixture in self.fixtures:
+            result = fixture.result
+            if result is None:
+                lines.append(f"[{fixture.index + 1:>2}] {fixture.label()} — не сыгран")
+                continue
+            if result.draw:
+                outcome = "ничья"
+            else:
+                outcome = f"победа {result.team_names[result.winner]}"
+            lines.append(
+                f"[{fixture.index + 1:>2}] {fixture.team_a.name} "
+                f"{result.score[0]}:{result.score[1]} {fixture.team_b.name} "
+                f"— {outcome} ({result.rounds} раундов, seed {result.seed})"
+            )
+        lines += [
+            "",
+            "ИТОГОВАЯ ТАБЛИЦА",
+            f"{'Команда':<22} {'И':>2} {'В':>2} {'Н':>2} {'П':>2} "
+            f"{'Раунды':>7} {'+/-':>4} {'Очки':>4}",
+        ]
+        for position, row in enumerate(self.sorted_standings(), start=1):
+            lines.append(f"{position:>2}. {row.as_row()}")
+        lines += [
+            "",
+            "Правила начисления: победа — 3 очка, ничья — 1, поражение — 0.",
+            "Тай-брейк: очки, разница раундов, выигранные раунды, название команды.",
+        ]
+        champion = self.winner()
+        if champion is not None and self.finished:
+            lines += ["", f"ПОБЕДИТЕЛЬ ТУРНИРА: {champion.name}"]
+        return "\n".join(lines) + "\n"
+
+    def save_protocol(self, path: Optional[Path] = None) -> Path:
+        if path is None:
+            stamp = time.strftime("%Y%m%d_%H%M%S",
+                                  time.localtime(self.started_at))
+            path = config.REPORTS_DIR / f"tournament_{stamp}.txt"
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self.protocol_text(), encoding="utf-8")
+        self.protocol_path = path
+        return path
+
+    def _save_protocol(self) -> None:
+        try:
+            self.save_protocol()
+        except OSError:
+            pass
+
+    # ------------------------------------------------------------------
+    def close(self) -> None:
+        if self.match is not None:
+            self.match.close()
+            self.match = None

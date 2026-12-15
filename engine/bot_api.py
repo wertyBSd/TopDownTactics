@@ -1,0 +1,476 @@
+"""Публичное API для ботов.
+
+Импорт из бота::
+
+    from engine import bot_api as api
+
+Модуль не имеет доступа к движку: все функции работают только с тем
+``state``, который бот получает в ``update(state)``. Это гарантирует,
+что бот не может случайно изменить симуляцию.
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+from .geometry import angle_diff, angle_to, clamp, v_dist, v_norm
+
+Vec = Tuple[float, float]
+
+# Константы, продублированные для удобства ботов.
+FOV = math.radians(110.0)
+VIEW_RANGE = 900.0
+
+
+# ---------------------------------------------------------------------------
+# Векторы и углы
+# ---------------------------------------------------------------------------
+def dist(a: Vec, b: Vec) -> float:
+    return v_dist(a, b)
+
+
+def norm(v: Vec) -> Vec:
+    return v_norm(v)
+
+
+def direction(a: Vec, b: Vec) -> Vec:
+    return v_norm((b[0] - a[0], b[1] - a[1]))
+
+
+def angle(a: Vec, b: Vec) -> float:
+    return angle_to(a, b)
+
+
+def angle_between(a: float, b: float) -> float:
+    return abs(angle_diff(a, b))
+
+
+def lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * clamp(t, 0.0, 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Информация о состоянии
+# ---------------------------------------------------------------------------
+def me(state: dict) -> dict:
+    return state["me"]
+
+
+def my_pos(state: dict) -> Vec:
+    return tuple(state["me"]["pos"])  # type: ignore[return-value]
+
+
+def my_team(state: dict) -> str:
+    return state["me"]["team"]
+
+
+def is_attacker(state: dict) -> bool:
+    return state["me"]["side"] == "attack"
+
+
+def round_time_left(state: dict) -> float:
+    return float(state["round"]["time_left"])
+
+
+def visible_enemies(state: dict) -> List[dict]:
+    return list(state.get("enemies", []))
+
+
+def closest_enemy(state: dict, max_dist: Optional[float] = None) -> Optional[dict]:
+    enemies = state.get("enemies", [])
+    if not enemies:
+        return None
+    pos = my_pos(state)
+    if max_dist is None:
+        return min(enemies, key=lambda e: dist(pos, e["pos"]))
+    filtered = [e for e in enemies if dist(pos, e["pos"]) <= max_dist]
+    return min(filtered, key=lambda e: dist(pos, e["pos"])) if filtered else None
+
+
+def known_enemies(state: dict) -> List[dict]:
+    """Враги, которых бот видел сам или о которых сообщили союзники."""
+    return list(state.get("known_enemies", []))
+
+
+def teammates_alive(state: dict) -> List[dict]:
+    return [t for t in state.get("teammates", []) if t.get("alive")]
+
+
+def bomb_info(state: dict) -> dict:
+    return state.get("bomb", {})
+
+
+def bomb_is_planted(state: dict) -> bool:
+    return state.get("bomb", {}).get("state") == "planted"
+
+
+def bomb_timer(state: dict) -> Optional[float]:
+    return state.get("bomb", {}).get("timer")
+
+
+def site_pos(state: dict, name: str) -> Optional[Vec]:
+    for site in state.get("sites", []):
+        if site["name"] == name:
+            return tuple(site["pos"])  # type: ignore[return-value]
+    return None
+
+
+def sites(state: dict) -> List[dict]:
+    return list(state.get("sites", []))
+
+
+def spawn_pos(state: dict) -> Optional[Vec]:
+    return state.get("spawn")
+
+
+def smokes(state: dict) -> List[Vec]:
+    return [(s[0], s[1]) for s in state.get("smokes", [])]
+
+
+# ---------------------------------------------------------------------------
+# Геометрия: стены, видимость, проходимость
+# ---------------------------------------------------------------------------
+def _wall_blocks_segment(a: Vec, b: Vec, wall: dict) -> bool:
+    x, y, w, h = wall["x"], wall["y"], wall["w"], wall["h"]
+    x0, y0 = a
+    dx = b[0] - x0
+    dy = b[1] - y0
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x0 - x), (dx, x + w - x0), (-dy, y0 - y), (dy, y + h - y0)):
+        if abs(p) < 1e-12:
+            if q < 0:
+                return False
+        else:
+            r = q / p
+            if p < 0:
+                if r > t1:
+                    return False
+                if r > t0:
+                    t0 = r
+            else:
+                if r < t0:
+                    return False
+                if r < t1:
+                    t1 = r
+    return t0 <= t1
+
+
+def _circle_hits_segment(a: Vec, b: Vec, center: Vec, radius: float) -> bool:
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    fx = a[0] - center[0]
+    fy = a[1] - center[1]
+    aa = dx * dx + dy * dy
+    if aa < 1e-9:
+        return fx * fx + fy * fy <= radius * radius
+    bb = 2 * (fx * dx + fy * dy)
+    cc = fx * fx + fy * fy - radius * radius
+    disc = bb * bb - 4 * aa * cc
+    if disc < 0:
+        return False
+    disc = math.sqrt(disc)
+    t1 = (-bb - disc) / (2 * aa)
+    t2 = (-bb + disc) / (2 * aa)
+    return (0 <= t1 <= 1) or (0 <= t2 <= 1) or (t1 < 0 <= t2)
+
+
+def has_los(state: dict, a: Vec, b: Vec) -> bool:
+    """Прямая видимость: стены (любые) и дым блокируют."""
+    for wall in state.get("walls", ()):
+        if _wall_blocks_segment(a, b, wall):
+            return False
+    for smoke in state.get("smokes", ()):
+        if _circle_hits_segment(a, b, (smoke[0], smoke[1]), smoke[2]):
+            return False
+    return True
+
+
+def point_walkable(state: dict, pos: Vec, radius: float = 9.0) -> bool:
+    walls = state.get("walls", ())
+    width = state.get("map", {}).get("width", 1280)
+    height = state.get("map", {}).get("height", 768)
+    if not (radius <= pos[0] <= width - radius and radius <= pos[1] <= height - radius):
+        return False
+    for wall in walls:
+        cx = clamp(pos[0], wall["x"], wall["x"] + wall["w"])
+        cy = clamp(pos[1], wall["y"], wall["y"] + wall["h"])
+        if (pos[0] - cx) ** 2 + (pos[1] - cy) ** 2 < radius * radius:
+            return False
+    return True
+
+
+def walk_clear(state: dict, a: Vec, b: Vec, radius: float = 9.0) -> bool:
+    """Свободен ли прямой проход (для сглаживания пути)."""
+    distance = dist(a, b)
+    steps = max(1, int(distance / 8.0))
+    for i in range(1, steps + 1):
+        t = i / steps
+        p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+        if not point_walkable(state, p, radius):
+            return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Поиск пути (A* по навигационной сетке)
+# ---------------------------------------------------------------------------
+def _walkable_cell(state: dict, c: int, r: int) -> bool:
+    nav = state["nav"]
+    if 0 <= r < len(nav) and 0 <= c < len(nav[0]):
+        return nav[r][c] == 1
+    return False
+
+
+def _nearest_walkable(state: dict, c: int, r: int) -> Tuple[int, int]:
+    if _walkable_cell(state, c, r):
+        return c, r
+    nav = state["nav"]
+    rows, cols = len(nav), len(nav[0])
+    best = (c, r)
+    best_d = 1e9
+    for rr in range(max(0, r - 6), min(rows, r + 7)):
+        for cc in range(max(0, c - 6), min(cols, c + 7)):
+            if nav[rr][cc]:
+                d = (cc - c) ** 2 + (rr - r) ** 2
+                if d < best_d:
+                    best_d = d
+                    best = (cc, rr)
+    return best
+
+
+def find_path(
+    state: dict,
+    start: Vec,
+    goal: Vec,
+    smooth: bool = True,
+    max_nodes: int = 3000,
+) -> List[Vec]:
+    """A* по сетке. Возвращает список точек пути (без стартовой)."""
+    tile = float(state.get("map", {}).get("tile", 32))
+    cols = len(state["nav"][0])
+    rows = len(state["nav"])
+    sc = int(clamp(start[0] // tile, 0, cols - 1))
+    sr = int(clamp(start[1] // tile, 0, rows - 1))
+    gc = int(clamp(goal[0] // tile, 0, cols - 1))
+    gr = int(clamp(goal[1] // tile, 0, rows - 1))
+    sc, sr = _nearest_walkable(state, sc, sr)
+    gc, gr = _nearest_walkable(state, gc, gr)
+    if (sc, sr) == (gc, gr):
+        return [goal]
+
+    def heuristic(c: int, r: int) -> float:
+        dx, dy = abs(c - gc), abs(r - gr)
+        return (dx + dy) + (math.sqrt(2) - 2) * min(dx, dy)
+
+    open_heap = [(heuristic(sc, sr), 0.0, (sc, sr))]
+    came_from: Dict[Tuple[int, int], Tuple[int, int]] = {}
+    costs: Dict[Tuple[int, int], float] = {(sc, sr): 0.0}
+    neighbours = ((1, 0), (-1, 0), (0, 1), (0, -1),
+                  (1, 1), (1, -1), (-1, 1), (-1, -1))
+    goal_cell = (gc, gr)
+    visited = 0
+    found = False
+
+    while open_heap and visited < max_nodes:
+        _, cost, cell = heapq.heappop(open_heap)
+        if cell == goal_cell:
+            found = True
+            break
+        if cost > costs.get(cell, 1e9):
+            continue
+        visited += 1
+        c, r = cell
+        for dc, dr in neighbours:
+            nc, nr = c + dc, r + dr
+            if not _walkable_cell(state, nc, nr):
+                continue
+            if dc and dr:
+                if not (_walkable_cell(state, c + dc, r) and _walkable_cell(state, c, r + dr)):
+                    continue
+            step = 1.4142135 if dc and dr else 1.0
+            new_cost = cost + step
+            if new_cost < costs.get((nc, nr), 1e9):
+                costs[(nc, nr)] = new_cost
+                came_from[(nc, nr)] = cell
+                heapq.heappush(open_heap, (new_cost + heuristic(nc, nr), new_cost, (nc, nr)))
+
+    if not found:
+        # Частичный путь: до ближайшей к цели исследованной клетки.
+        if not costs:
+            return []
+        goal_cell = min(costs, key=lambda cell: (cell[0] - gc) ** 2 + (cell[1] - gr) ** 2)
+
+    cells = [goal_cell]
+    while cells[-1] != (sc, sr):
+        prev = came_from.get(cells[-1])
+        if prev is None:
+            break
+        cells.append(prev)
+    cells.reverse()
+
+    points = [((c + 0.5) * tile, (r + 0.5) * tile) for c, r in cells[1:]]
+    if not points:
+        points = [goal]
+    else:
+        points[-1] = goal
+    if not smooth:
+        return points
+
+    # Сглаживание: выкидываем промежуточные точки, пока проход свободен.
+    # Линию проверяем по навигационной сетке — это в разы быстрее рейкастов
+    # по стенам и достаточно надёжно для пути из центров клеток.
+    nav = state["nav"]
+    cols = len(nav[0])
+    rows = len(nav)
+
+    def line_free(a: Vec, b: Vec) -> bool:
+        length = dist(a, b)
+        steps = max(1, int(length / (tile * 0.5)))
+        for i in range(1, steps + 1):
+            t = i / steps
+            c = int((a[0] + (b[0] - a[0]) * t) // tile)
+            r = int((a[1] + (b[1] - a[1]) * t) // tile)
+            if not (0 <= c < cols and 0 <= r < rows and nav[r][c]):
+                return False
+        return True
+
+    result: List[Vec] = []
+    current = start
+    index = 0
+    total = len(points)
+    while index < total - 1:
+        furthest = index
+        for probe in range(index + 1, total):
+            if line_free(current, points[probe]):
+                furthest = probe
+            else:
+                break
+        result.append(points[furthest])
+        current = points[furthest]
+        index = furthest + 1
+    if index == total - 1:
+        result.append(points[-1])
+    return result or [goal]
+
+
+class Navigator:
+    """Удобная обёртка с кэшированием пути — держите один на бота."""
+
+    def __init__(self, repath_interval: float = 1.2, arrive: float = 16.0):
+        self.repath_interval = repath_interval
+        self.arrive = arrive
+        self.path: List[Vec] = []
+        self.goal: Optional[Vec] = None
+        self._repath_at = 0.0
+        self._tick = -1
+
+    def reset(self) -> None:
+        self.path = []
+        self.goal = None
+        self._repath_at = 0.0
+
+    def direction(self, state: dict, goal: Vec) -> Vec:
+        now = float(state.get("time_total", 0.0))
+        pos = my_pos(state)
+        need_repath = (
+            not self.path
+            or self.goal is None
+            or dist(self.goal, goal) > 40.0
+            or (now - self._repath_at) > self.repath_interval
+        )
+        if need_repath:
+            self.path = find_path(state, pos, goal)
+            self.goal = goal
+            self._repath_at = now
+
+        while self.path and dist(pos, self.path[0]) < self.arrive:
+            self.path.pop(0)
+        if not self.path:
+            if dist(pos, goal) < self.arrive * 1.5:
+                return (0.0, 0.0)
+            # Аварийный прямой ход, если путь не найден.
+            return direction(pos, goal)
+        return direction(pos, self.path[0])
+
+
+# ---------------------------------------------------------------------------
+# Экономика и покупки
+# ---------------------------------------------------------------------------
+def can_afford(state: dict, item: str) -> bool:
+    price = state.get("shop", {}).get(item, 999999)
+    return state["me"]["money"] >= price
+
+
+def affordable(state: dict, items: Sequence[str]) -> List[str]:
+    return [item for item in items if can_afford(state, item)]
+
+
+def plan_buy(state: dict, items: Sequence[str]) -> List[str]:
+    """Жадно выбирает предметы, на которые хватает денег, по порядку."""
+    money = state["me"]["money"]
+    prices = state.get("shop", {})
+    plan: List[str] = []
+    for item in items:
+        price = prices.get(item)
+        if price is None or price > money:
+            continue
+        plan.append(item)
+        money -= price
+    return plan
+
+
+def plan_purchase(state: dict, items: Sequence[str]) -> List[str]:
+    """Как ``plan_buy``, но учитывает уже надетую броню и гранаты."""
+    me_info = state["me"]
+    money = me_info["money"]
+    prices = state.get("shop", {})
+    plan: List[str] = []
+    for item in items:
+        if item == "armor" and me_info["armor"] >= 100:
+            continue
+        if item in ("he", "smoke", "flash") and me_info["grenades"].get(item, 0) >= 1:
+            continue
+        price = prices.get(item)
+        if price is None or price > money:
+            continue
+        plan.append(item)
+        money -= price
+    return plan
+
+
+# ---------------------------------------------------------------------------
+# Прочие помощники
+# ---------------------------------------------------------------------------
+def ammo_ratio(state: dict) -> float:
+    me_info = state["me"]
+    mag = max(1, int(me_info.get("mag", 1)))
+    return me_info["ammo"] / mag
+
+
+def needs_reload(state: dict) -> bool:
+    me_info = state["me"]
+    return (not me_info["reloading"] and me_info["ammo"] <= 0
+            and me_info.get("reserve", 0) > 0)
+
+
+def facing_enemy(state: dict) -> Optional[dict]:
+    """Ближайший враг в конусе обзора (уже проверено движком)."""
+    return closest_enemy(state)
+
+
+def teammate_distance(state: dict) -> float:
+    pos = my_pos(state)
+    alive = teammates_alive(state)
+    if not alive:
+        return 9999.0
+    return min(dist(pos, t["pos"]) for t in alive)
+
+
+def in_site(state: dict) -> Optional[dict]:
+    pos = my_pos(state)
+    for site in state.get("sites", []):
+        if dist(pos, tuple(site["pos"])) <= site.get("radius", 95):
+            return site
+    return None

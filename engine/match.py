@@ -1,0 +1,633 @@
+"""Матч: полный цикл раундов, боты, стрельба, экономика, счёт.
+
+Класс ``Match`` — чистая симуляция без pygame. Один вызов ``tick()``
+продвигает мир ровно на 1/60 секунды, поэтому результат матча не зависит
+от FPS и его можно считать в ускоренном/мгновенном режиме.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+import time
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from . import combat, config, economy, physics, round as round_rules
+from .entities import Bomb, Grenade, Player
+from .geometry import angle_to, v_dist, vec_from_angle
+from .loader import BotBundle, TeamSpec, instantiate_team
+from .map import GameMap, Smoke
+from .sandbox import BotRunner, BotTimeout, get_log
+from .state import StateBuilder
+from .weapons import GRENADES, WEAPONS
+
+CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "reload", "plant", "defuse")
+
+
+@dataclass
+class TeamState:
+    index: int
+    name: str
+    spec: TeamSpec
+    side: str
+    players: List[Player] = field(default_factory=list)
+    score: int = 0
+    loss_streak: int = 0
+    bundle: Optional[BotBundle] = None
+
+    @property
+    def alive(self) -> List[Player]:
+        return [p for p in self.players if p.alive]
+
+
+@dataclass
+class MatchResult:
+    team_names: Tuple[str, str]
+    score: Tuple[int, int]
+    winner: Optional[int]
+    draw: bool
+    rounds: int
+    seed: int
+    round_history: List[dict] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "teams": list(self.team_names),
+            "score": list(self.score),
+            "winner": None if self.winner is None else self.team_names[self.winner],
+            "draw": self.draw,
+            "rounds": self.rounds,
+            "seed": self.seed,
+            "round_history": self.round_history,
+        }
+
+
+class Match:
+    def __init__(
+        self,
+        team_a: TeamSpec,
+        team_b: TeamSpec,
+        team_size: int = config.DEFAULT_TEAM_SIZE,
+        seed: Optional[int] = None,
+        bot_timeout: float = config.BOT_CALL_TIMEOUT,
+    ):
+        self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
+        self.rng = random.Random(self.seed)
+        self.map = GameMap()
+        self.team_size = int(team_size)
+        self.bot_timeout = bot_timeout
+
+        self.teams: List[TeamState] = [
+            TeamState(index=0, name=team_a.name, spec=team_a, side=config.ATTACK),
+            TeamState(index=1, name=team_b.name, spec=team_b, side=config.DEFENSE),
+        ]
+        self.players: List[Player] = []
+        self.players_by_id: Dict[int, Player] = {}
+        self._create_players(team_a, team_b)
+
+        # Состояние мира.
+        self.bomb = Bomb()
+        self.smokes: List[Smoke] = []
+        self.grenades: List[Grenade] = []
+        self.tracers: List[dict] = []
+        self.impacts: List[dict] = []
+        self.blasts: List[dict] = []
+        self.sounds: List[dict] = []
+        self.chat: List[dict] = []
+        self.events: List[dict] = []
+        self.killfeed: List[dict] = []
+        self.buy_log: List[dict] = []
+
+        self.round_state = round_rules.RoundState()
+        self.round_no = 1
+        self.round_results: List[round_rules.RoundResult] = []
+        self.tick_count = 0
+        self.time_total = 0.0
+        self.time = 0.0
+        self.sides_swapped = False
+        self.finished = False
+        self.winner: Optional[int] = None
+        self.is_draw = False
+
+        for player in self.players:
+            if player.runner is not None:
+                player.runner.timeout = bot_timeout
+
+        self.state_builder = StateBuilder(self)
+        self._runners = [p.runner for p in self.players if p.runner is not None]
+        self._defusing_this_tick = False
+        self._start_round(1)
+
+    # ------------------------------------------------------------------
+    # Создание
+    # ------------------------------------------------------------------
+    def _create_players(self, team_a: TeamSpec, team_b: TeamSpec) -> None:
+        pid = 0
+        for team_index, (team, spec) in enumerate(zip(self.teams, (team_a, team_b))):
+            bundle = instantiate_team(spec, self.team_size, self.seed + team_index * 101)
+            team.bundle = bundle
+            for index in range(self.team_size):
+                runner = bundle.runners[index] if index < len(bundle.runners) else None
+                player = Player(
+                    pid=pid,
+                    name=f"{spec.name}-{index + 1}",
+                    team=spec.name,
+                    team_index=team_index,
+                    index=index,
+                    side=team.side,
+                    runner=runner,
+                )
+                team.players.append(player)
+                self.players.append(player)
+                self.players_by_id[pid] = player
+                pid += 1
+
+    # ------------------------------------------------------------------
+    # Свойства
+    # ------------------------------------------------------------------
+    @property
+    def round(self) -> round_rules.RoundState:
+        return self.round_state
+
+    @property
+    def phase(self) -> str:
+        return self.round_state.phase
+
+    def player_by_id(self, pid: Optional[int]) -> Optional[Player]:
+        if pid is None:
+            return None
+        return self.players_by_id.get(pid)
+
+    def team_of(self, player: Player) -> TeamState:
+        return self.teams[player.team_index]
+
+    def result(self) -> MatchResult:
+        history = [
+            {
+                "round": r.number,
+                "winner": (self.teams[r.winner_team].name if r.winner_team is not None else None),
+                "side": r.winner_side,
+                "reason": r.reason,
+                "score": list(r.score),
+                "duration": round(r.duration, 1),
+            }
+            for r in self.round_results
+        ]
+        return MatchResult(
+            team_names=(self.teams[0].name, self.teams[1].name),
+            score=(self.teams[0].score, self.teams[1].score),
+            winner=self.winner,
+            draw=self.is_draw,
+            rounds=self.round_no,
+            seed=self.seed,
+            round_history=history,
+        )
+
+    # ------------------------------------------------------------------
+    # Раунды
+    # ------------------------------------------------------------------
+    def _start_round(self, number: int) -> None:
+        self.round_no = number
+        round_rules.reset_round_timers(self.round_state, number)
+        if number == config.SIDE_SWAP_AFTER + 1 and not self.sides_swapped:
+            self.sides_swapped = True
+            for team in self.teams:
+                team.side = config.DEFENSE if team.side == config.ATTACK else config.ATTACK
+                for player in team.players:
+                    player.side = team.side
+            self._add_event("sides", "Команды поменялись сторонами")
+
+        for team in self.teams:
+            spawns = self.map.spawns_for(team.side)
+            for player in team.players:
+                spawn = spawns[player.index % len(spawns)]
+                player.side = team.side
+                player.spawn_at(spawn, angle_to(spawn, (self.map.width / 2, self.map.height / 2)))
+                player.money = max(player.money, 0)
+                player.plant_progress = 0.0
+                player.defuse_progress = 0.0
+                if player.runner is not None:
+                    player.runner.new_round()
+
+        # Очистка временных эффектов между раундами.
+        self.smokes.clear()
+        self.grenades.clear()
+        self.tracers.clear()
+        self.impacts.clear()
+        self.blasts.clear()
+        self.sounds.clear()
+        self.chat.clear()
+        self.killfeed.clear()
+
+        attack_team = self.teams[0] if self.teams[0].side == config.ATTACK else self.teams[1]
+        attackers = [p for p in attack_team.players if p.alive]
+        carrier = self.rng.choice(attackers) if attackers else None
+        for player in self.players:
+            player.has_bomb = False
+        if carrier is not None:
+            carrier.has_bomb = True
+            self.bomb.reset(carrier.pid, carrier.pos)
+        else:
+            self.bomb.reset(None, (self.map.width / 2, self.map.height / 2))
+
+        self._add_event("round", f"Раунд {number}: закупка")
+        self._bot_round_start()
+
+    def _bot_round_start(self) -> None:
+        """Вызов on_round_start и buy перед началом раунда."""
+        try:
+            self._bot_round_start_calls()
+        except BotTimeout:
+            # Асинхронное исключение сторожа может прилететь уже после
+            # возврата из метода бота — раунд всё равно должен начаться.
+            for p in self.players:
+                if p.runner is not None and p.runner.timed_out:
+                    p.runner.dead = True
+            self._add_event("bot_timeout", "Бот превысил лимит времени")
+
+    def _bot_round_start_calls(self) -> None:
+        for player in self.players:
+            runner = player.runner
+            if runner is None:
+                continue
+            state = self.state_builder.build(player)
+            runner.call("on_round_start", state, timeout=config.BOT_SETUP_TIMEOUT)
+            items = runner.call("buy", state, timeout=config.BOT_SETUP_TIMEOUT)
+            if isinstance(items, dict):
+                items = items.get("items", [])
+            if not isinstance(items, (list, tuple)):
+                continue
+            for item in list(items)[:10]:
+                ok, reason = economy.purchase(player, str(item))
+                self.buy_log.append({
+                    "team": player.team,
+                    "player": player.name,
+                    "item": str(item),
+                    "ok": ok,
+                    "reason": reason,
+                })
+
+    def _finish_round(self, winner_side: str, reason: str) -> None:
+        if self.round_state.phase == round_rules.ENDED:
+            return
+        winner_team = next((t for t in self.teams if t.side == winner_side), None)
+        loser_team = next((t for t in self.teams if t.side != winner_side), None)
+        if winner_team is None or loser_team is None:
+            return
+
+        winner_team.score += 1
+        winner_team.loss_streak = 0
+        loser_team.loss_streak += 1
+        economy.award_win(winner_team.players)
+        bonus = economy.award_loss(loser_team.players, loser_team.loss_streak)
+
+        self.round_state.phase = round_rules.ENDED
+        self.round_state.end_left = config.ROUND_END_TIME
+        result = round_rules.RoundResult(
+            number=self.round_state.number,
+            winner_team=winner_team.index,
+            winner_side=winner_side,
+            reason=reason,
+            score=(self.teams[0].score, self.teams[1].score),
+            duration=self.round_state.duration,
+        )
+        self.round_state.result = result
+        self.round_results.append(result)
+        self._add_event(
+            "round_end",
+            f"Раунд {result.number}: {winner_team.name} — {result.reason_label}"
+            f" (бонус проигравшим ${bonus})",
+        )
+        self._maybe_finish_match()
+
+    def _maybe_finish_match(self) -> None:
+        s0, s1 = self.teams[0].score, self.teams[1].score
+        if s0 >= config.WINS_TO_WIN or s1 >= config.WINS_TO_WIN:
+            self.finished = True
+            self.winner = 0 if s0 > s1 else 1
+        elif self.round_no >= config.MATCH_MAX_ROUNDS:
+            self.finished = True
+            if s0 == s1:
+                self.is_draw = True
+                self.winner = None
+            else:
+                self.winner = 0 if s0 > s1 else 1
+
+    def _next_round(self) -> None:
+        if self.finished:
+            return
+        self._start_round(self.round_no + 1)
+
+    # ------------------------------------------------------------------
+    # Основной тик
+    # ------------------------------------------------------------------
+    def tick(self) -> None:
+        try:
+            self._tick_once()
+        except BotTimeout:
+            # Страховка на случай, если асинхронное исключение сторожа
+            # прилетело уже после возврата из метода бота.
+            for p in self.players:
+                if p.runner is not None and p.runner.timed_out:
+                    p.runner.dead = True
+            self._add_event("bot_timeout", "Бот превысил лимит времени")
+
+    def _tick_once(self) -> None:
+        dt = config.TICK_DT
+        self.tick_count += 1
+        self.time_total += dt
+        self.time = self.time_total
+
+        state = self.round_state
+        if state.phase == round_rules.BUY:
+            state.buy_left -= dt
+            if state.buy_left <= 0:
+                state.buy_left = 0.0
+                state.phase = round_rules.LIVE
+                self._add_event("go", "В бой!")
+        elif state.phase == round_rules.LIVE:
+            state.duration += dt
+            state.time_left = max(0.0, state.time_left - dt)
+            try:
+                self._update_players(dt)
+            except BotTimeout:
+                # Страховка на случай, если асинхронное исключение сторожа
+                # прилетело уже после возврата из метода бота.
+                for p in self.players:
+                    if p.runner is not None and p.runner.timed_out:
+                        p.runner.dead = True
+                self._add_event("bot_timeout", "Бот превысил лимит времени")
+            combat.update_grenades(self, dt)
+            self._pickup_bomb()
+            round_rules.tick_bomb(self, dt)
+            winner = round_rules.resolve_winner(self, state)
+            if winner is not None and state.phase == round_rules.LIVE:
+                self._finish_round(*winner)
+        elif state.phase == round_rules.ENDED:
+            state.end_left -= dt
+            if state.end_left <= 0 and not self.finished:
+                self._next_round()
+
+        self._decay_effects(dt)
+
+    def _update_players(self, dt: float) -> None:
+        # Таймеры и слепота.
+        for player in self.players:
+            if player.fire_timer > 0:
+                player.fire_timer = max(0.0, player.fire_timer - dt)
+            if player.reloading:
+                player.reload_timer -= dt
+                if player.reload_timer <= 0:
+                    combat.complete_reload(player)
+            if player.blind > 0:
+                player.blind = max(0.0, player.blind - dt)
+
+        self._defusing_this_tick = False
+        interval = max(1, int(config.BOT_THINK_INTERVAL))
+        for player in self.players:
+            if not player.alive or player.runner is None:
+                continue
+            runner = player.runner
+            if runner.disabled or runner.dead:
+                player.last_action = {}
+                continue
+            if (self.tick_count + player.pid) % interval == 0:
+                state = self.state_builder.build(player)
+                action = runner.call("update", state)
+                if isinstance(action, dict):
+                    player.last_action = {
+                        key: action[key] for key in CONTINUOUS_ACTION_KEYS if key in action
+                    }
+                else:
+                    player.last_action = {}
+            else:
+                action = player.last_action
+            try:
+                self._apply_action(player, action, dt)
+            except Exception as exc:  # noqa: BLE001 — бот не должен ронять матч
+                get_log().write(player.team, "action",
+                                f"{type(exc).__name__}: {exc}")
+                runner.disabled = True
+                player.last_action = {}
+        # Разминирование идёт, только пока кто-то его держит.
+        if not self._defusing_this_tick and self.bomb.state == "planted":
+            self.bomb.defuse_progress = 0.0
+
+    # ------------------------------------------------------------------
+    # Действия
+    # ------------------------------------------------------------------
+    def _apply_action(self, player: Player, action, dt: float) -> None:
+        if not isinstance(action, dict) or not player.alive:
+            return
+
+        # --- Прицел -----------------------------------------------------
+        try:
+            if "aim_angle" in action and action["aim_angle"] is not None:
+                angle = float(action["aim_angle"])
+                if math.isfinite(angle):
+                    player.angle = angle
+            elif "aim" in action and action["aim"] is not None:
+                aim = action["aim"]
+                if len(aim) >= 2:
+                    ax, ay = float(aim[0]), float(aim[1])
+                    if math.isfinite(ax) and math.isfinite(ay):
+                        player.angle = angle_to(player.pos, (ax, ay))
+        except (TypeError, ValueError, IndexError):
+            pass
+
+        # --- Движение ---------------------------------------------------
+        moved = 0.0
+        try:
+            move = action.get("move")
+            if move is not None and len(move) >= 2:
+                mx, my = float(move[0]), float(move[1])
+                if math.isfinite(mx) and math.isfinite(my):
+                    mx = max(-1.0, min(1.0, mx))
+                    my = max(-1.0, min(1.0, my))
+                    moved = physics.move_player(player, self.map, (mx, my), dt)
+        except (TypeError, ValueError, IndexError):
+            moved = 0.0
+        player.moving = moved > 0.05
+        if player.moving:
+            player.step_timer += dt
+            if player.step_timer >= config.STEP_INTERVAL:
+                player.step_timer = 0.0
+                self.add_sound(player.x, player.y, "step", player.team, player.pid)
+        else:
+            player.step_timer = 0.0
+
+        # --- Перезарядка и стрельба ------------------------------------
+        if action.get("reload"):
+            combat.start_reload(player)
+        if action.get("shoot") and not player.is_planting and not player.is_defusing:
+            combat.fire_weapon(self, player)
+
+        # --- Граната ----------------------------------------------------
+        grenade_kind = action.get("throw")
+        if isinstance(grenade_kind, str) and grenade_kind in GRENADES:
+            target = action.get("throw_at")
+            if target is not None:
+                try:
+                    target = (float(target[0]), float(target[1]))
+                except (TypeError, ValueError, IndexError):
+                    target = None
+            combat.throw_grenade(self, player, grenade_kind, target)
+
+        # --- Бомба ------------------------------------------------------
+        want_plant = bool(action.get("plant"))
+        want_defuse = bool(action.get("defuse"))
+        if action.get("shoot"):
+            want_plant = False
+            want_defuse = False
+        if want_plant:
+            round_rules.update_plant(self, player, True, dt)
+        else:
+            player.plant_progress = 0.0
+            player.is_planting = False
+        if want_defuse:
+            if not self._defusing_this_tick:
+                round_rules.update_defuse(self, player, True, dt)
+                if player.is_defusing:
+                    self._defusing_this_tick = True
+        else:
+            player.defuse_progress = 0.0
+            player.is_defusing = False
+
+        # --- Сообщение команде -----------------------------------------
+        text = action.get("say")
+        if isinstance(text, str) and text.strip() and player.chat_count < config.BOT_MAX_CHAT_PER_ROUND:
+            player.chat_count += 1
+            self.add_chat(player, text.strip()[:80])
+
+    # ------------------------------------------------------------------
+    # Бомба
+    # ------------------------------------------------------------------
+    def drop_bomb(self, player: Player) -> None:
+        player.has_bomb = False
+        self.bomb.state = "dropped"
+        self.bomb.carrier = None
+        self.bomb.x, self.bomb.y = player.pos
+        self.bomb.site = None
+        self.bomb.timer = config.BOMB_TIMER
+        self.bomb.defuse_progress = 0.0
+        self._add_event("bomb_dropped", "Бомба сброшена")
+        self.add_sound(player.x, player.y, "bomb_drop", player.team, player.pid)
+
+    def _pickup_bomb(self) -> None:
+        if self.bomb.state != "dropped":
+            return
+        for player in self.players:
+            if not player.alive or player.side != config.ATTACK:
+                continue
+            if v_dist(player.pos, self.bomb.pos) <= config.BOMB_PICKUP_RADIUS:
+                self.bomb.state = "carried"
+                self.bomb.carrier = player.pid
+                player.has_bomb = True
+                self._add_event("bomb_pickup", f"{player.name} подобрал бомбу")
+                return
+
+    def explode_bomb(self, x: float, y: float) -> None:
+        combat.explode_bomb(self, x, y)
+
+    # ------------------------------------------------------------------
+    # Эффекты и события
+    # ------------------------------------------------------------------
+    def add_sound(self, x: float, y: float, kind: str, team: str, pid: int) -> None:
+        self.sounds.append({
+            "x": x, "y": y, "kind": kind, "team": team,
+            "pid": pid, "t": self.time_total,
+        })
+        if len(self.sounds) > 200:
+            self.sounds = self.sounds[-200:]
+
+    def add_tracer(self, start: Tuple[float, float], end: Tuple[float, float],
+                   side: str, hit: bool) -> None:
+        self.tracers.append({
+            "x1": start[0], "y1": start[1], "x2": end[0], "y2": end[1],
+            "side": side, "hit": hit, "ttl": 0.12, "max": 0.12,
+        })
+
+    def add_impact(self, pos: Tuple[float, float], kind: str) -> None:
+        self.impacts.append({"x": pos[0], "y": pos[1], "kind": kind, "ttl": 0.35})
+
+    def add_blast(self, x: float, y: float, radius: float, kind: str) -> None:
+        self.blasts.append({
+            "x": x, "y": y, "r": radius, "kind": kind, "ttl": 0.55, "max": 0.55,
+        })
+
+    def add_kill(self, killer: Optional[Player], victim: Player,
+                 weapon_name: str, cause: str) -> None:
+        self.killfeed.append({
+            "killer": killer.name if killer else "—",
+            "victim": victim.name,
+            "weapon": weapon_name,
+            "killer_side": killer.side if killer else None,
+            "victim_side": victim.side,
+            "ttl": 6.0,
+        })
+        if len(self.killfeed) > 8:
+            self.killfeed = self.killfeed[-8:]
+        self._add_event("kill", f"{killer.name if killer else '—'} → {victim.name} ({weapon_name})")
+
+    def add_chat(self, player: Player, text: str) -> None:
+        self.chat.append({
+            "team": player.team, "sender": player.name,
+            "side": player.side, "text": text, "t": self.time_total,
+        })
+        if len(self.chat) > 60:
+            self.chat = self.chat[-60:]
+
+    def add_bomb_event(self, kind: str, player: Optional[Player], site: str) -> None:
+        texts = {
+            "planted": f"Бомба заложена на точке {site}" + (f" ({player.name})" if player else ""),
+            "defused": f"Бомба разминирована" + (f" ({player.name})" if player else ""),
+            "exploded": "Бомба взорвалась!",
+        }
+        self._add_event(kind, texts.get(kind, kind))
+        self.add_sound(self.bomb.x, self.bomb.y, kind, player.team if player else "",
+                       player.pid if player else -1)
+
+    def _add_event(self, kind: str, text: str) -> None:
+        self.events.append({
+            "type": kind, "text": text, "t": self.time_total,
+        })
+        if len(self.events) > 60:
+            self.events = self.events[-60:]
+
+    def _decay_effects(self, dt: float) -> None:
+        for collection in (self.tracers, self.impacts, self.blasts, self.killfeed):
+            for item in collection:
+                item["ttl"] -= dt
+            collection[:] = [item for item in collection if item["ttl"] > 0]
+        for smoke in self.smokes:
+            pass
+        self.smokes[:] = [s for s in self.smokes if s.until > self.time_total]
+        self.sounds[:] = [s for s in self.sounds if self.time_total - s["t"] <= 2.0]
+        self.chat[:] = [m for m in self.chat if self.time_total - m["t"] <= 20.0]
+        self.events[:] = [e for e in self.events if self.time_total - e["t"] <= 20.0]
+
+    # ------------------------------------------------------------------
+    # Утилиты
+    # ------------------------------------------------------------------
+    def alive_players(self, side: Optional[str] = None) -> List[Player]:
+        if side is None:
+            return [p for p in self.players if p.alive]
+        return [p for p in self.players if p.alive and p.side == side]
+
+    def run_to_end(self, max_ticks: int = 200_000) -> MatchResult:
+        ticks = 0
+        while not self.finished and ticks < max_ticks:
+            self.tick()
+            ticks += 1
+        if not self.finished:
+            self.finished = True
+            s0, s1 = self.teams[0].score, self.teams[1].score
+            self.winner = 0 if s0 > s1 else 1 if s1 > s0 else None
+            self.is_draw = s0 == s1
+        return self.result()
+
+    def close(self) -> None:
+        for player in self.players:
+            if player.runner is not None:
+                player.runner.close()

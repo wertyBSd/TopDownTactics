@@ -1,0 +1,355 @@
+"""Карта: тайлы, стены, пленты, точки спавна, линия обзора.
+
+Карта строится из тайловой сетки 40x24 (тайл 32 px), затем стены
+объединяются в крупные прямоугольники — так их дешевле проверять
+рейкастами и удобнее отдавать ботам в состоянии.
+
+Типы тайлов:
+    0 — пусто (проходимо)
+    1 — непростреливаемая стена
+    2 — простреливаемая стена (дерево/тонкий металл): не пропускает
+        движение и обзор, но пули проходят с потерей урона.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Iterable, List, Optional, Sequence, Tuple
+
+from . import config
+from .geometry import (
+    Vec,
+    circle_rect_overlap,
+    point_in_rect,
+    segment_circle_intersects,
+    segment_rect_t,
+    v_dist,
+)
+
+TILE = 32
+COLS = 40
+ROWS = 24
+
+EMPTY = 0
+SOLID = 1
+PENETRABLE = 2
+
+
+@dataclass(frozen=True)
+class Wall:
+    x: float
+    y: float
+    w: float
+    h: float
+    penetrable: bool = False
+
+    @property
+    def rect(self) -> Tuple[float, float, float, float]:
+        return (self.x, self.y, self.w, self.h)
+
+
+@dataclass(frozen=True)
+class Site:
+    name: str
+    x: float
+    y: float
+    radius: float
+
+    @property
+    def pos(self) -> Vec:
+        return (self.x, self.y)
+
+
+@dataclass(frozen=True)
+class Smoke:
+    x: float
+    y: float
+    radius: float
+    until: float
+
+
+def _carve(grid: List[List[int]], c0: int, r0: int, c1: int, r1: int) -> None:
+    for r in range(r0, r1 + 1):
+        for c in range(c0, c1 + 1):
+            if 0 <= c < COLS and 0 <= r < ROWS:
+                grid[r][c] = EMPTY
+
+
+def _fill(grid: List[List[int]], c0: int, r0: int, c1: int, r1: int, tile: int) -> None:
+    for r in range(r0, r1 + 1):
+        for c in range(c0, c1 + 1):
+            if 0 <= c < COLS and 0 <= r < ROWS:
+                grid[r][c] = tile
+
+
+def build_tiles() -> List[List[int]]:
+    """Собирает тайловую карту «Даст-лайт»."""
+    grid = [[SOLID for _ in range(COLS)] for _ in range(ROWS)]
+
+    # --- Комнаты и коридоры -------------------------------------------------
+    _carve(grid, 31, 1, 38, 5)     # спавн T (верхний правый)
+    _carve(grid, 1, 18, 8, 22)     # спавн CT (нижний левый)
+    _carve(grid, 2, 2, 9, 7)       # плент A (верхний левый)
+    _carve(grid, 28, 16, 37, 21)   # плент B (нижний правый)
+
+    _carve(grid, 9, 1, 31, 3)      # верхняя линия (long)
+    _carve(grid, 1, 11, 38, 13)    # центр (mid)
+    _carve(grid, 8, 20, 28, 22)    # нижняя линия
+    _carve(grid, 36, 5, 38, 16)    # правый коридор
+    _carve(grid, 1, 7, 2, 11)      # левый коридор (верх)
+    _carve(grid, 1, 13, 2, 18)     # левый коридор (низ)
+    _carve(grid, 19, 3, 21, 11)    # коннектор top -> mid
+    _carve(grid, 14, 13, 16, 20)   # коннектор mid -> bottom
+    _carve(grid, 4, 7, 6, 11)      # A -> mid
+    _carve(grid, 30, 13, 33, 16)   # B -> mid
+
+    # --- Твёрдые укрытия ----------------------------------------------------
+    _fill(grid, 4, 4, 5, 5, SOLID)     # ящики на A
+    _fill(grid, 7, 5, 8, 5, SOLID)
+    _fill(grid, 32, 18, 33, 19, SOLID)  # ящики на B
+    _fill(grid, 29, 17, 30, 17, SOLID)
+    _fill(grid, 35, 19, 35, 20, SOLID)
+    _fill(grid, 12, 11, 13, 11, SOLID)  # укрытия в центре
+    _fill(grid, 24, 12, 25, 13, SOLID)
+    _fill(grid, 33, 11, 34, 11, SOLID)
+    _fill(grid, 14, 1, 15, 1, SOLID)    # укрытия на long
+    _fill(grid, 25, 2, 26, 2, SOLID)
+    _fill(grid, 19, 21, 20, 21, SOLID)  # укрытия внизу
+    _fill(grid, 24, 22, 25, 22, SOLID)
+    _fill(grid, 34, 2, 35, 2, SOLID)    # ящик на спавне T
+    _fill(grid, 3, 20, 4, 20, SOLID)    # ящик на спавне CT
+    _fill(grid, 37, 9, 38, 10, SOLID)   # правый коридор
+    _fill(grid, 1, 9, 1, 10, SOLID)     # левый коридор
+
+    # --- Простреливаемые укрытия (дерево) ----------------------------------
+    _fill(grid, 4, 3, 6, 3, PENETRABLE)   # деревянный забор на A
+    _fill(grid, 31, 17, 33, 17, PENETRABLE)  # забор на B
+    _fill(grid, 20, 12, 22, 12, PENETRABLE)  # забор в центре
+    _fill(grid, 17, 2, 19, 2, PENETRABLE)    # забор на long
+    _fill(grid, 37, 12, 37, 12, PENETRABLE)  # окно в правом коридоре
+    _fill(grid, 22, 20, 23, 20, PENETRABLE)  # забор внизу
+
+    # --- Рамка --------------------------------------------------------------
+    for c in range(COLS):
+        grid[0][c] = SOLID
+        grid[ROWS - 1][c] = SOLID
+    for r in range(ROWS):
+        grid[r][0] = SOLID
+        grid[r][COLS - 1] = SOLID
+    return grid
+
+
+def merge_tiles(grid: List[List[int]], tile_type: int) -> List[Wall]:
+    """Жадно объединяет тайлы одного типа в прямоугольники."""
+    used = [[False] * COLS for _ in range(ROWS)]
+    walls: List[Wall] = []
+    for r in range(ROWS):
+        for c in range(COLS):
+            if used[r][c] or grid[r][c] != tile_type:
+                continue
+            c2 = c
+            while c2 + 1 < COLS and not used[r][c2 + 1] and grid[r][c2 + 1] == tile_type:
+                c2 += 1
+            r2 = r
+            while r2 + 1 < ROWS:
+                row_ok = True
+                for cc in range(c, c2 + 1):
+                    if used[r2 + 1][cc] or grid[r2 + 1][cc] != tile_type:
+                        row_ok = False
+                        break
+                if not row_ok:
+                    break
+                r2 += 1
+            for rr in range(r, r2 + 1):
+                for cc in range(c, c2 + 1):
+                    used[rr][cc] = True
+            walls.append(
+                Wall(c * TILE, r * TILE, (c2 - c + 1) * TILE, (r2 - r + 1) * TILE,
+                     penetrable=(tile_type == PENETRABLE))
+            )
+    return walls
+
+
+@dataclass
+class GameMap:
+    tiles: List[List[int]] = field(default_factory=build_tiles)
+    walls: List[Wall] = field(init=False)
+    sites: List[Site] = field(init=False)
+    attack_spawns: List[Vec] = field(init=False)
+    defense_spawns: List[Vec] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.walls = merge_tiles(self.tiles, SOLID) + merge_tiles(self.tiles, PENETRABLE)
+        self.wall_rects: List[Tuple[float, float, float, float]] = [w.rect for w in self.walls]
+        self.sites = [
+            Site("A", 6.5 * TILE, 5.5 * TILE, config.BOMB_PLANT_RADIUS),
+            Site("B", 31.5 * TILE, 19.5 * TILE, config.BOMB_PLANT_RADIUS),
+        ]
+        self.attack_spawns = [
+            (31.6 * TILE + i * 42.0, 3.6 * TILE) for i in range(config.MAX_TEAM_SIZE + 1)
+        ]
+        self.defense_spawns = [
+            (1.8 * TILE + i * 42.0, 19.1 * TILE) for i in range(config.MAX_TEAM_SIZE + 1)
+        ]
+        self._validate_spawns()
+
+    # ------------------------------------------------------------------
+    # Свойства
+    # ------------------------------------------------------------------
+    @property
+    def width(self) -> float:
+        return COLS * TILE
+
+    @property
+    def height(self) -> float:
+        return ROWS * TILE
+
+    @property
+    def tile_size(self) -> int:
+        return TILE
+
+    # ------------------------------------------------------------------
+    # Тайлы и проходимость
+    # ------------------------------------------------------------------
+    def tile_at(self, x: float, y: float) -> int:
+        c = int(x // TILE)
+        r = int(y // TILE)
+        if 0 <= c < COLS and 0 <= r < ROWS:
+            return self.tiles[r][c]
+        return SOLID
+
+    def tile_walkable(self, c: int, r: int) -> bool:
+        if not (0 <= c < COLS and 0 <= r < ROWS):
+            return False
+        return self.tiles[r][c] == EMPTY
+
+    def walkable_circle(self, x: float, y: float, radius: float = config.PLAYER_RADIUS) -> bool:
+        if x < radius or y < radius or x > self.width - radius or y > self.height - radius:
+            return False
+        # Проверяем только тайлы вокруг круга — это в разы дешевле обхода
+        # всех объединённых стен.
+        c0 = int((x - radius) // TILE)
+        c1 = int((x + radius) // TILE)
+        r0 = int((y - radius) // TILE)
+        r1 = int((y + radius) // TILE)
+        tiles = self.tiles
+        for r in range(r0, r1 + 1):
+            for c in range(c0, c1 + 1):
+                if 0 <= c < COLS and 0 <= r < ROWS and tiles[r][c] != EMPTY:
+                    rect = (c * TILE, r * TILE, TILE, TILE)
+                    if circle_rect_overlap((x, y), radius, rect):
+                        return False
+        return True
+
+    def nav_grid(self) -> List[List[int]]:
+        return [[1 if self.tiles[r][c] == EMPTY else 0 for c in range(COLS)] for r in range(ROWS)]
+
+    # ------------------------------------------------------------------
+    # Спавны и пленты
+    # ------------------------------------------------------------------
+    def _validate_spawns(self) -> None:
+        for side, points in (("attack", self.attack_spawns), ("defense", self.defense_spawns)):
+            for i, (x, y) in enumerate(points):
+                if not self.walkable_circle(x, y, config.PLAYER_RADIUS + 1):
+                    raise ValueError(f"Некорректная точка спавна {side}[{i}]: {(x, y)}")
+
+    def spawns_for(self, side: str) -> List[Vec]:
+        return list(self.attack_spawns if side == config.ATTACK else self.defense_spawns)
+
+    def site_at(self, pos: Vec) -> Optional[Site]:
+        for site in self.sites:
+            if v_dist(pos, site.pos) <= site.radius:
+                return site
+        return None
+
+    def site_by_name(self, name: str) -> Optional[Site]:
+        for site in self.sites:
+            if site.name == name:
+                return site
+        return None
+
+    # ------------------------------------------------------------------
+    # Обзор и рейкасты
+    # ------------------------------------------------------------------
+    def ray_hits(self, a: Vec, b: Vec) -> List[Tuple[float, Wall]]:
+        hits: List[Tuple[float, Wall]] = []
+        walls = self.walls
+        for index, rect in enumerate(self.wall_rects):
+            t = segment_rect_t(a, b, rect)
+            if t is not None:
+                hits.append((t[0], walls[index]))
+        hits.sort(key=lambda item: item[0])
+        return hits
+
+    def first_wall(self, a: Vec, b: Vec) -> Optional[Tuple[float, Wall]]:
+        best: Optional[Tuple[float, Wall]] = None
+        walls = self.walls
+        for index, rect in enumerate(self.wall_rects):
+            t = segment_rect_t(a, b, rect)
+            if t is not None and (best is None or t[0] < best[0]):
+                best = (t[0], walls[index])
+        return best
+
+    def los_clear(self, a: Vec, b: Vec, smokes: Sequence[Smoke] = ()) -> bool:
+        """Есть ли прямая видимость между точками (стены и дым блокируют).
+
+        Трассировка идёт по тайловой сетке (DDA), а не по объединённым
+        прямоугольникам: тайлов меньше, и проверка типа клетки дешевле
+        пересечения отрезка с AABB.
+        """
+        x0, y0 = a
+        x1, y1 = b
+        dx = x1 - x0
+        dy = y1 - y0
+        if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+            tiles = self.tiles
+            c, r = int(x0 // TILE), int(y0 // TILE)
+            if 0 <= c < COLS and 0 <= r < ROWS and tiles[r][c] != EMPTY:
+                return False
+            return True
+
+        c = int(x0 // TILE)
+        r = int(y0 // TILE)
+        step_c = 1 if dx > 0 else -1
+        step_r = 1 if dy > 0 else -1
+        inf = float("inf")
+        t_max_x = (((c + 1) * TILE - x0) / dx) if abs(dx) > 1e-9 else inf
+        t_max_y = (((r + 1) * TILE - y0) / dy) if abs(dy) > 1e-9 else inf
+        t_delta_x = abs(TILE / dx) if abs(dx) > 1e-9 else inf
+        t_delta_y = abs(TILE / dy) if abs(dy) > 1e-9 else inf
+
+        tiles = self.tiles
+        for _ in range(COLS + ROWS + 2):
+            if not (0 <= c < COLS and 0 <= r < ROWS):
+                break
+            if tiles[r][c] != EMPTY:
+                return False
+            if t_max_x < t_max_y:
+                if t_max_x > 1.0:
+                    break
+                c += step_c
+                t_max_x += t_delta_x
+            else:
+                if t_max_y > 1.0:
+                    break
+                r += step_r
+                t_max_y += t_delta_y
+
+        for smoke in smokes:
+            if segment_circle_intersects(a, b, (smoke.x, smoke.y), smoke.radius):
+                return False
+        return True
+
+    def point_clear(self, pos: Vec, radius: float = 9.0) -> bool:
+        return self.walkable_circle(pos[0], pos[1], radius)
+
+    # ------------------------------------------------------------------
+    # Отладка
+    # ------------------------------------------------------------------
+    def ascii(self) -> str:
+        chars = {EMPTY: ".", SOLID: "#", PENETRABLE: "="}
+        return "\n".join("".join(chars[t] for t in row) for row in self.tiles)
+
+
+def create_map() -> GameMap:
+    return GameMap()

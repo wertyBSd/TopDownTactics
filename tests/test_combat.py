@@ -1,0 +1,232 @@
+import math
+import types
+import unittest
+
+from engine import combat, config
+from engine.match import Match
+from tests.helpers import IdleBot, make_match, player, put
+
+
+def no_spread(match: Match) -> None:
+    match.rng = types.SimpleNamespace(uniform=lambda a, b: 0.0)
+
+
+class DamageTests(unittest.TestCase):
+    def test_falloff(self):
+        self.assertAlmostEqual(combat.damage_falloff(0, 1000), 1.0)
+        self.assertAlmostEqual(combat.damage_falloff(1000, 1000), 0.7)
+        self.assertAlmostEqual(combat.damage_falloff(5000, 1000), 0.7)
+
+    def test_armor_absorbs(self):
+        match = make_match()
+        victim = player(match, 1)
+        victim.armor = 100
+        victim.hp = 100
+        dealt = combat.apply_damage(match, victim, 50)
+        self.assertEqual(dealt, 25)
+        self.assertEqual(victim.hp, 75)
+        self.assertEqual(victim.armor, 75)
+        match.close()
+
+    def test_armor_penetration(self):
+        match = make_match()
+        victim = player(match, 1)
+        victim.armor = 100
+        combat.apply_damage(match, victim, 50, armor_pen=1.0)
+        self.assertEqual(victim.hp, 50)
+        self.assertEqual(victim.armor, 100)
+        match.close()
+
+    def test_kill_registers_everything(self):
+        match = make_match()
+        attacker = player(match, 0)
+        victim = player(match, 1)
+        attacker.weapon_key = "glock"
+        attacker.money = 800
+        victim.weapon_key = "mp9"
+        victim.armor = 100
+        victim.grenades = {"he": 1, "smoke": 0, "flash": 0}
+        victim.has_bomb = True
+        match.bomb.state = "carried"
+        match.bomb.carrier = victim.pid
+
+        dealt = combat.apply_damage(match, victim, 999, attacker, "Glock-18")
+        self.assertEqual(dealt, 100)
+        self.assertFalse(victim.alive)
+        self.assertEqual(victim.deaths, 1)
+        self.assertEqual(victim.weapon_key, "glock")
+        self.assertEqual(victim.armor, 0)
+        self.assertEqual(victim.grenades["he"], 0)
+        self.assertFalse(victim.has_bomb)
+        self.assertEqual(match.bomb.state, "dropped")
+        self.assertEqual(attacker.kills, 1)
+        self.assertEqual(attacker.money, config.START_MONEY + config.KILL_REWARD)
+        self.assertEqual(match.killfeed[-1]["killer"], attacker.name)
+        self.assertEqual(match.killfeed[-1]["victim"], victim.name)
+        match.close()
+
+    def test_awp_kill_reward(self):
+        match = make_match()
+        attacker = player(match, 0)
+        victim = player(match, 1)
+        attacker.weapon_key = "awp"
+        attacker.money = 0
+        combat.apply_damage(match, victim, 500, attacker, "AWP")
+        self.assertEqual(attacker.money, 100)
+        match.close()
+
+    def test_damage_on_dead_is_ignored(self):
+        match = make_match()
+        victim = player(match, 1)
+        victim.alive = False
+        self.assertEqual(combat.apply_damage(match, victim, 50), 0)
+        match.close()
+
+
+class ShootingTests(unittest.TestCase):
+    def test_hit_deals_damage_and_tracer(self):
+        match = make_match()
+        no_spread(match)
+        attacker = player(match, 0)
+        victim = player(match, 1)
+        put(attacker, 624, 400)
+        put(victim, 752, 400)
+        victim.hp = 100
+        combat.fire_weapon(match, attacker)
+        self.assertEqual(attacker.ammo, attacker.weapon.mag - 1)
+        self.assertLess(victim.hp, 100)
+        self.assertTrue(match.tracers[-1]["hit"])
+        self.assertEqual(attacker.shots_hit, 1)
+        match.close()
+
+    def test_penetrable_wall_reduces_damage(self):
+        match = make_match()
+        no_spread(match)
+        attacker = player(match, 0)
+        victim = player(match, 1)
+        put(attacker, 624, 400)
+        put(victim, 752, 400)
+        victim.hp = 100
+        combat.fire_weapon(match, attacker)
+        hp_through_wood = victim.hp
+
+        clean_match = make_match()
+        no_spread(clean_match)
+        clean_attacker = player(clean_match, 0)
+        clean_victim = player(clean_match, 1)
+        put(clean_attacker, 1008, 144)
+        put(clean_victim, 1136, 144)
+        clean_victim.hp = 100
+        combat.fire_weapon(clean_match, clean_attacker)
+        hp_in_open = clean_victim.hp
+        self.assertGreater(hp_through_wood, hp_in_open)
+        self.assertLess(hp_through_wood, 100)
+        clean_match.close()
+        match.close()
+
+    def test_solid_wall_stops_bullet(self):
+        match = make_match()
+        no_spread(match)
+        attacker = player(match, 0)
+        victim = player(match, 1)
+        put(attacker, 368, 368)
+        put(victim, 464, 368)
+        victim.hp = 100
+        combat.fire_weapon(match, attacker)
+        self.assertEqual(victim.hp, 100)
+        self.assertFalse(match.tracers[-1]["hit"])
+        self.assertEqual(match.impacts[-1]["kind"], "wall")
+        match.close()
+
+    def test_no_friendly_fire(self):
+        match = make_match(team_size=2)
+        no_spread(match)
+        attacker = player(match, 0, 0)
+        mate = player(match, 0, 1)
+        put(attacker, 624, 400)
+        put(mate, 752, 400)
+        combat.fire_weapon(match, attacker)
+        self.assertEqual(mate.hp, 100)
+        match.close()
+
+    def test_auto_reload_when_empty(self):
+        match = make_match()
+        attacker = player(match, 0)
+        attacker.ammo = 0
+        attacker.reserve = 50
+        combat.fire_weapon(match, attacker)
+        self.assertTrue(attacker.reloading)
+        self.assertEqual(attacker.shots_fired, 0)
+        match.close()
+
+    def test_reload_completes(self):
+        player_obj = player(make_match(), 0)
+        player_obj.ammo = 3
+        player_obj.reserve = 30
+        combat.start_reload(player_obj)
+        self.assertTrue(player_obj.reloading)
+        combat.complete_reload(player_obj)
+        self.assertEqual(player_obj.ammo, player_obj.weapon.mag)
+        self.assertFalse(player_obj.reloading)
+
+
+class GrenadeTests(unittest.TestCase):
+    def test_he_damages_enemy(self):
+        match = make_match()
+        attacker = player(match, 0)
+        victim = player(match, 1)
+        put(victim, 760, 400)
+        put(attacker, 600, 400)
+        combat.explode_he(match, 760, 400, attacker)
+        self.assertLess(victim.hp, 100)
+        self.assertTrue(match.blasts)
+        match.close()
+
+    def test_he_ignores_team(self):
+        match = make_match(team_size=2)
+        attacker = player(match, 0, 0)
+        mate = player(match, 0, 1)
+        put(attacker, 600, 400)
+        put(mate, 760, 400)
+        combat.explode_he(match, 760, 400, attacker)
+        self.assertEqual(mate.hp, 100)
+        match.close()
+
+    def test_smoke_blocks_vision(self):
+        match = make_match()
+        combat.explode_smoke(match, 1040, 144)
+        self.assertEqual(len(match.smokes), 1)
+        self.assertFalse(match.map.los_clear((1008, 144), (1072, 144), match.smokes))
+        match.close()
+
+    def test_flash_blinds(self):
+        match = make_match()
+        attacker = player(match, 0)
+        victim = player(match, 1)
+        put(attacker, 600, 432)
+        put(victim, 700, 432, angle=0.0)
+        combat.explode_flash(match, 700, 432, attacker)
+        self.assertGreater(victim.blind, 1.0)
+        match.close()
+
+    def test_throw_respects_inventory(self):
+        match = make_match()
+        attacker = player(match, 0)
+        self.assertFalse(combat.throw_grenade(match, attacker, "he", (700, 400)))
+        attacker.grenades["he"] = 1
+        self.assertTrue(combat.throw_grenade(match, attacker, "he", (700, 400)))
+        self.assertEqual(attacker.grenades["he"], 0)
+        self.assertEqual(len(match.grenades), 1)
+        match.close()
+
+    def test_bomb_explosion_kills(self):
+        match = make_match()
+        victim = player(match, 1)
+        put(victim, 760, 400)
+        combat.explode_bomb(match, 760, 400)
+        self.assertFalse(victim.alive)
+        match.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

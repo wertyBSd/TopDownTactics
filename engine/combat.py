@@ -1,0 +1,269 @@
+"""Бой: хитскан-стрельба, урон, броня, прострел стен, гранаты, взрыв бомбы."""
+
+from __future__ import annotations
+
+import math
+from typing import Optional, Tuple
+
+from . import config
+from .entities import Grenade, Player
+from .geometry import (
+    clamp,
+    segment_circle_t,
+    v_dist,
+    v_norm,
+    vec_from_angle,
+)
+from .map import Smoke
+from .weapons import get_weapon
+
+
+def damage_falloff(distance: float, max_range: float) -> float:
+    """Линейное падение урона с дистанцией: 100% -> 70% на пределе."""
+    if max_range <= 0:
+        return 1.0
+    ratio = clamp(distance / max_range, 0.0, 1.0)
+    return 1.0 - config.DISTANCE_FALLOFF * ratio
+
+
+def start_reload(player: Player, force: bool = False) -> None:
+    weapon = player.weapon
+    if player.reloading and not force:
+        return
+    if player.reserve <= 0 or player.ammo >= weapon.mag:
+        return
+    player.reloading = True
+    player.reload_timer = weapon.reload
+
+
+def complete_reload(player: Player) -> None:
+    weapon = player.weapon
+    need = weapon.mag - player.ammo
+    take = min(need, player.reserve)
+    player.ammo += take
+    player.reserve -= take
+    player.reloading = False
+    player.reload_timer = 0.0
+
+
+def apply_damage(
+    match,
+    victim: Player,
+    amount: float,
+    attacker: Optional[Player] = None,
+    weapon_name: str = "?",
+    cause: str = "bullet",
+    armor_pen: float = 0.0,
+) -> int:
+    """Наносит урон с учётом брони и регистрирует смерть. Возвращает урон по HP."""
+    if not victim.alive or amount <= 0:
+        return 0
+    amount = float(amount)
+
+    if victim.armor > 0:
+        absorb = amount * config.ARMOR_ABSORB * (1.0 - clamp(armor_pen, 0.0, 1.0))
+        blocked = min(victim.armor, absorb)
+        victim.armor = int(max(0, victim.armor - blocked))
+        amount -= blocked
+
+    hp_before = victim.hp
+    victim.hp = int(max(0, round(victim.hp - amount)))
+    dealt = hp_before - victim.hp
+
+    if attacker is not None and attacker.side != victim.side:
+        attacker.damage_dealt += dealt
+        victim.last_attacker = attacker.pid
+
+    if victim.hp <= 0 and victim.alive:
+        victim.alive = False
+        victim.deaths += 1
+        victim.hp = 0
+        if victim.has_bomb:
+            match.drop_bomb(victim)
+        victim.strip_gear()
+        if attacker is not None and attacker.side != victim.side:
+            attacker.kills += 1
+            attacker.give_money(get_weapon(attacker.weapon_key).kill_reward)
+            match.add_kill(attacker, victim, weapon_name, cause)
+        else:
+            match.add_kill(None, victim, weapon_name, cause)
+
+    return dealt
+
+
+def fire_weapon(match, player: Player) -> None:
+    """Один выстрел хитсканом. Вызывается движком по действию ``shoot``."""
+    if not player.alive or player.reloading or player.fire_timer > 0:
+        return
+    weapon = player.weapon
+    if player.ammo <= 0:
+        start_reload(player)
+        return
+
+    player.fire_timer = weapon.cooldown
+    player.ammo -= 1
+    player.shots_fired += 1
+
+    spread = weapon.spread * (1.55 if player.moving else 1.0)
+    if player.blind > 0:
+        spread += 12.0
+    jitter = math.radians(match.rng.uniform(-spread, spread))
+    angle = player.angle + jitter
+
+    start = player.pos
+    end = (start[0] + math.cos(angle) * weapon.range,
+           start[1] + math.sin(angle) * weapon.range)
+
+    # Стены: непростреливаемая останавливает пулю, простреливаемая гасит урон.
+    solid_t = 1.0
+    penalty = 1.0
+    for t, wall in match.map.ray_hits(start, end):
+        if wall.penetrable:
+            penalty *= weapon.penetration
+        else:
+            solid_t = t
+            break
+
+    target: Optional[Player] = None
+    target_t = solid_t
+    for other in match.players:
+        if other is player or not other.alive or other.side == player.side:
+            continue
+        t = segment_circle_t(start, end, other.pos, config.PLAYER_RADIUS)
+        if t is not None and t < target_t:
+            target = other
+            target_t = t
+
+    if target is not None:
+        impact = (start[0] + (end[0] - start[0]) * target_t,
+                  start[1] + (end[1] - start[1]) * target_t)
+        distance = v_dist(start, impact)
+        damage = weapon.damage * damage_falloff(distance, weapon.range) * penalty
+        player.shots_hit += 1
+        match.add_tracer(start, impact, player.side, True)
+        match.add_impact(impact, "blood")
+        apply_damage(match, target, damage, player, weapon.name, "bullet", weapon.armor_pen)
+    elif solid_t < 1.0:
+        impact = (start[0] + (end[0] - start[0]) * solid_t,
+                  start[1] + (end[1] - start[1]) * solid_t)
+        match.add_tracer(start, impact, player.side, False)
+        match.add_impact(impact, "wall")
+    else:
+        match.add_tracer(start, end, player.side, False)
+
+    match.add_sound(player.x, player.y, "shot", player.team, player.pid)
+
+
+def throw_grenade(match, player: Player, kind: str,
+                  target: Optional[Tuple[float, float]] = None) -> bool:
+    """Бросает гранату в точку (или на 300 px вперёд по прицелу)."""
+    if not player.alive or kind not in player.grenades:
+        return False
+    if player.grenades.get(kind, 0) <= 0:
+        return False
+    if target is None:
+        target = (player.x + math.cos(player.angle) * 300,
+                  player.y + math.sin(player.angle) * 300)
+    tx, ty = float(target[0]), float(target[1])
+    distance = v_dist(player.pos, (tx, ty))
+    if distance > config.GRENADE_RANGE:
+        direction = v_norm((tx - player.x, ty - player.y))
+        tx = player.x + direction[0] * config.GRENADE_RANGE
+        ty = player.y + direction[1] * config.GRENADE_RANGE
+    tx = clamp(tx, 4.0, match.map.width - 4.0)
+    ty = clamp(ty, 4.0, match.map.height - 4.0)
+
+    player.grenades[kind] -= 1
+    match.grenades.append(Grenade(
+        kind=kind, x=player.x, y=player.y, tx=tx, ty=ty,
+        travel=config.GRENADE_TRAVEL, elapsed=0.0,
+        owner_pid=player.pid, owner_name=player.name,
+        team=player.team, side=player.side,
+    ))
+    return True
+
+
+def _explosion_targets(match, x: float, y: float, radius: float):
+    """Игроки в радиусе взрыва и видимость от эпицентра."""
+    for player in match.players:
+        if not player.alive:
+            continue
+        distance = v_dist((x, y), player.pos)
+        if distance > radius:
+            continue
+        los = match.map.los_clear((x, y), player.pos, match.smokes)
+        yield player, distance, los
+
+
+def explode_he(match, x: float, y: float, owner: Optional[Player]) -> None:
+    match.add_blast(x, y, config.HE_RADIUS, "he")
+    match.add_sound(x, y, "explosion", owner.team if owner else "", -1)
+    for player, distance, los in _explosion_targets(match, x, y, config.HE_RADIUS):
+        if owner is not None and player.side == owner.side:
+            continue  # дружественный огонь выключен
+        falloff = (1.0 - distance / config.HE_RADIUS) ** 1.2
+        damage = config.HE_DAMAGE * falloff
+        if not los:
+            damage *= config.HE_WALL_FACTOR
+        apply_damage(match, player, damage, owner, "HE-граната", "grenade")
+
+
+def explode_flash(match, x: float, y: float, owner: Optional[Player]) -> None:
+    match.add_blast(x, y, config.FLASH_RADIUS, "flash")
+    match.add_sound(x, y, "flash", owner.team if owner else "", -1)
+    for player, distance, los in _explosion_targets(match, x, y, config.FLASH_RADIUS):
+        if not los:
+            continue
+        direction = math.atan2(y - player.y, x - player.x)
+        facing = abs((direction - player.angle + math.pi) % (2 * math.pi) - math.pi)
+        factor = 1.0 if facing < math.pi / 2 else 0.45
+        duration = config.FLASH_DURATION * (1.0 - 0.55 * distance / config.FLASH_RADIUS) * factor
+        player.blind = max(player.blind, duration)
+
+
+def explode_smoke(match, x: float, y: float) -> None:
+    match.add_blast(x, y, config.SMOKE_RADIUS, "smoke")
+    match.smokes.append(Smoke(x=x, y=y, radius=config.SMOKE_RADIUS,
+                              until=match.time + config.SMOKE_DURATION))
+    match.add_sound(x, y, "smoke", "", -1)
+
+
+def update_grenades(match, dt: float) -> None:
+    remaining = []
+    for grenade in match.grenades:
+        grenade.elapsed += dt
+        if not grenade.done:
+            remaining.append(grenade)
+            continue
+        owner = match.player_by_id(grenade.owner_pid)
+        if grenade.kind == "he":
+            explode_he(match, grenade.tx, grenade.ty, owner)
+        elif grenade.kind == "flash":
+            explode_flash(match, grenade.tx, grenade.ty, owner)
+        elif grenade.kind == "smoke":
+            explode_smoke(match, grenade.tx, grenade.ty)
+    match.grenades = remaining
+
+
+def explode_bomb(match, x: float, y: float) -> None:
+    match.add_blast(x, y, config.BOMB_RADIUS, "bomb")
+    match.add_sound(x, y, "explosion", "", -1)
+    for player in match.players:
+        if not player.alive:
+            continue
+        distance = v_dist((x, y), player.pos)
+        if distance > config.BOMB_RADIUS:
+            continue
+        falloff = (1.0 - distance / config.BOMB_RADIUS) ** 1.4
+        damage = config.BOMB_DAMAGE * falloff
+        if not match.map.los_clear((x, y), player.pos, ()):
+            damage *= 0.3
+        apply_damage(match, player, damage, None, "C4", "bomb")
+
+
+def spread_preview(player: Player) -> float:
+    """Текущий разброс в градусах (для HUD/подсказок)."""
+    spread = player.weapon.spread * (1.55 if player.moving else 1.0)
+    if player.blind > 0:
+        spread += 12.0
+    return spread

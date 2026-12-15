@@ -1,0 +1,198 @@
+"""Сущности симуляции: игрок, бомба, летящая граната."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional, Tuple
+
+from . import config
+from .weapons import DEFAULT_WEAPON, WEAPONS, Weapon
+
+
+@dataclass
+class Player:
+    pid: int
+    name: str
+    team: str
+    team_index: int
+    index: int
+    side: str = config.ATTACK
+    x: float = 0.0
+    y: float = 0.0
+    angle: float = 0.0
+    hp: int = config.PLAYER_HP
+    armor: int = 0
+    money: int = config.START_MONEY
+    alive: bool = True
+    weapon_key: str = DEFAULT_WEAPON
+    ammo: int = 20
+    reserve: int = 60
+    reloading: bool = False
+    reload_timer: float = 0.0
+    fire_timer: float = 0.0
+    grenades: Dict[str, int] = field(default_factory=lambda: {"he": 0, "smoke": 0, "flash": 0})
+    has_bomb: bool = False
+    kills: int = 0
+    deaths: int = 0
+    damage_dealt: int = 0
+    shots_fired: int = 0
+    shots_hit: int = 0
+    blind: float = 0.0
+    plant_progress: float = 0.0
+    defuse_progress: float = 0.0
+    is_planting: bool = False
+    is_defusing: bool = False
+    runner: Any = None
+    last_seen: Dict[int, Tuple[float, float, float]] = field(default_factory=dict)
+    step_timer: float = 0.0
+    chat_count: int = 0
+    last_attacker: Optional[int] = None
+    match_disabled: bool = False
+    moving: bool = False
+    planted_bombs: int = 0
+    defused_bombs: int = 0
+    last_action: Dict[str, Any] = field(default_factory=dict)
+
+    # ------------------------------------------------------------------
+    @property
+    def weapon(self) -> Weapon:
+        return WEAPONS.get(self.weapon_key, WEAPONS[DEFAULT_WEAPON])
+
+    @property
+    def pos(self) -> Tuple[float, float]:
+        return (self.x, self.y)
+
+    @property
+    def alive_and_well(self) -> bool:
+        return self.alive and self.hp > 0
+
+    @property
+    def speed(self) -> float:
+        return config.BASE_SPEED * self.weapon.move_mult
+
+    # ------------------------------------------------------------------
+    def set_weapon(self, key: str) -> None:
+        if key not in WEAPONS:
+            return
+        self.weapon_key = key
+        weapon = WEAPONS[key]
+        self.ammo = weapon.mag
+        self.reserve = weapon.reserve
+        self.reloading = False
+        self.reload_timer = 0.0
+        self.fire_timer = 0.0
+
+    def give_money(self, amount: int) -> None:
+        self.money = max(0, min(config.MAX_MONEY, self.money + int(amount)))
+
+    def spawn_at(self, pos: Tuple[float, float], angle: float = 0.0) -> None:
+        self.x, self.y = float(pos[0]), float(pos[1])
+        self.angle = angle
+        self.hp = config.PLAYER_HP
+        self.alive = True
+        self.blind = 0.0
+        self.plant_progress = 0.0
+        self.defuse_progress = 0.0
+        self.is_planting = False
+        self.is_defusing = False
+        self.last_seen.clear()
+        self.step_timer = 0.0
+        self.chat_count = 0
+        self.last_action = {}
+        self.reloading = False
+        self.reload_timer = 0.0
+        self.fire_timer = 0.0
+        self.last_attacker = None
+        # Патроны пополняются каждый раунд, но оружие и броня
+        # сохраняются только если игрок выжил (см. Match._start_round).
+        self.ammo = self.weapon.mag
+        self.reserve = self.weapon.reserve
+
+    def strip_gear(self) -> None:
+        """Сброс снаряжения после смерти."""
+        self.weapon_key = DEFAULT_WEAPON
+        self.ammo = WEAPONS[DEFAULT_WEAPON].mag
+        self.reserve = WEAPONS[DEFAULT_WEAPON].reserve
+        self.armor = 0
+        self.grenades = {"he": 0, "smoke": 0, "flash": 0}
+        self.has_bomb = False
+        self.reloading = False
+        self.reload_timer = 0.0
+
+    def to_info(self) -> dict:
+        return {
+            "id": self.pid,
+            "name": self.name,
+            "team": self.team,
+            "side": self.side,
+            "pos": (round(self.x, 2), round(self.y, 2)),
+            "hp": self.hp,
+            "armor": self.armor,
+            "alive": self.alive,
+            "weapon": self.weapon_key,
+            "weapon_name": self.weapon.name,
+        }
+
+
+@dataclass
+class Bomb:
+    """Состояние бомбы в раунде."""
+
+    state: str = "carried"       # carried | dropped | planted | defused | exploded
+    carrier: Optional[int] = None
+    x: float = 0.0
+    y: float = 0.0
+    site: Optional[str] = None
+    timer: float = config.BOMB_TIMER
+    defuse_progress: float = 0.0
+    planted_by: Optional[int] = None
+    planted_by_name: Optional[str] = None
+    defused_by: Optional[int] = None
+    defused_by_name: Optional[str] = None
+    explode_tick: int = 0
+
+    @property
+    def pos(self) -> Tuple[float, float]:
+        return (self.x, self.y)
+
+    @property
+    def planted(self) -> bool:
+        return self.state == "planted"
+
+    def reset(self, carrier: Optional[int], pos: Tuple[float, float] = (0.0, 0.0)) -> None:
+        self.state = "carried" if carrier is not None else "dropped"
+        self.carrier = carrier
+        self.x, self.y = pos
+        self.site = None
+        self.timer = config.BOMB_TIMER
+        self.defuse_progress = 0.0
+        self.planted_by = None
+        self.planted_by_name = None
+        self.defused_by = None
+        self.defused_by_name = None
+        self.explode_tick = 0
+
+
+@dataclass
+class Grenade:
+    kind: str
+    x: float
+    y: float
+    tx: float
+    ty: float
+    travel: float
+    elapsed: float
+    owner_pid: int
+    owner_name: str
+    team: str
+    side: str
+
+    @property
+    def pos(self) -> Tuple[float, float]:
+        t = min(1.0, self.elapsed / max(0.01, self.travel))
+        # Небольшая дуга: визуально видно, что граната летит.
+        return (self.x + (self.tx - self.x) * t, self.y + (self.ty - self.y) * t)
+
+    @property
+    def done(self) -> bool:
+        return self.elapsed >= self.travel
