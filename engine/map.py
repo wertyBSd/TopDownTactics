@@ -266,13 +266,15 @@ class GameMap:
     covers: List[Cover] = field(default_factory=list)
     levels: List[List[int]] = field(default_factory=lambda: [[0] * COLS for _ in range(ROWS)])
     ladders: List[Ladder] = field(default_factory=list)
+    attack_spawn_levels: Optional[List[int]] = None
+    defense_spawn_levels: Optional[List[int]] = None
 
     def __post_init__(self) -> None:
+        self._legacy_surface = False
         if (len(self.levels) != ROWS or
                 any(len(row) != COLS or any(type(level) is not int or level not in (0, 1)
                                             for level in row) for row in self.levels)):
             raise ValueError(f"Карта высот должна содержать {ROWS} строк по {COLS} значений 0 или 1")
-        self.has_elevation = any(1 in row for row in self.levels)
         ids = set()
         cells = set()
         for item in [*self.doors, *self.covers]:
@@ -297,7 +299,7 @@ class GameMap:
             uc, ur = ladder.upper
             if (abs(lc - uc) + abs(lr - ur) != 1 or
                     not self.tile_walkable(lc, lr) or not self.tile_walkable(uc, ur) or
-                    self.levels[lr][lc] != 0 or self.levels[ur][uc] != 1 or
+                    self.levels[ur][uc] != 1 or
                     not self.walkable_circle((lc + 0.5) * TILE, (lr + 0.5) * TILE,
                                              config.PLAYER_RADIUS + 1, 0) or
                     not self.walkable_circle((uc + 0.5) * TILE, (ur + 0.5) * TILE,
@@ -402,8 +404,8 @@ class GameMap:
             for c in range(c0, c1 + 1):
                 if (0 <= c < COLS and 0 <= r < ROWS and
                         (tiles[r][c] != EMPTY or (c, r) in self.blocked_cells or
-                         (level is not None and (self.has_elevation or level != 0) and
-                          self.levels[r][c] != level))):
+                         (level == 1 and self.levels[r][c] != 1) or
+                         (self._legacy_surface and level == 0 and self.levels[r][c] != 0))):
                     rect = (c * TILE, r * TILE, TILE, TILE)
                     if circle_rect_overlap((x, y), radius, rect):
                         return False
@@ -417,12 +419,20 @@ class GameMap:
     # ------------------------------------------------------------------
     def _validate_spawns(self) -> None:
         for side, points in (("attack", self.attack_spawns), ("defense", self.defense_spawns)):
+            levels = self.spawn_levels_for(side)
+            if len(levels) != len(points) or any(type(level) is not int or level not in (0, 1)
+                                                 for level in levels):
+                raise ValueError(f"Некорректные уровни точек спавна {side}")
             for i, (x, y) in enumerate(points):
-                if not self.walkable_circle(x, y, config.PLAYER_RADIUS + 1, self.level_at(x, y)):
+                if not self.walkable_circle(x, y, config.PLAYER_RADIUS + 1, levels[i]):
                     raise ValueError(f"Некорректная точка спавна {side}[{i}]: {(x, y)}")
 
     def spawns_for(self, side: str) -> List[Vec]:
         return list(self.attack_spawns if side == config.ATTACK else self.defense_spawns)
+
+    def spawn_levels_for(self, side: str) -> List[int]:
+        levels = self.attack_spawn_levels if side == config.ATTACK else self.defense_spawn_levels
+        return list(levels) if levels is not None else [0] * len(self.spawns_for(side))
 
     def site_at(self, pos: Vec) -> Optional[Site]:
         for site in self.sites:

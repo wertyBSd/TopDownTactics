@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import TextIO
 
 
-def world_snapshot(match, version: int = 3) -> dict:
+def world_snapshot(match, version: int = 4) -> dict:
     """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
     players = []
     for player in match.players:

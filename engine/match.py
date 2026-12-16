@@ -236,7 +236,7 @@ class Match:
         self._defusing_this_tick = False
         if self.trace is not None:
             self.trace.write(
-                "header", format_version=1, world_snapshots=3, seed=self.seed,
+                "header", format_version=1, world_snapshots=4, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -264,6 +264,8 @@ class Match:
                     "tiles": self.map.tiles,
                     "attack_spawns": self.map.attack_spawns,
                     "defense_spawns": self.map.defense_spawns,
+                    "attack_spawn_levels": self.map.spawn_levels_for(config.ATTACK),
+                    "defense_spawn_levels": self.map.spawn_levels_for(config.DEFENSE),
                     "sites": [asdict(site) for site in self.map.sites],
                     "doors": [{"id": door.id, "c": door.c, "r": door.r,
                                "state": door.initial_state, "kind": door.kind}
@@ -444,13 +446,14 @@ class Match:
 
         for team in self.teams:
             spawns = self.map.spawns_for(team.side)
+            spawn_levels = self.map.spawn_levels_for(team.side)
             for player in team.players:
                 spawn = spawns[player.index % len(spawns)]
                 player.side = team.side
                 if player.side != config.DEFENSE:
                     player.has_defuse_kit = False
                 player.spawn_at(spawn, angle_to(spawn, (self.map.width / 2, self.map.height / 2)))
-                player.level = self.map.level_at(*spawn)
+                player.level = spawn_levels[player.index % len(spawns)]
                 if self.loadouts is not None:
                     loadout = self.loadouts[0 if player.side == config.ATTACK else 1]
                     player.set_weapon(loadout.weapon)
@@ -928,7 +931,9 @@ class Match:
         end_pos = ((end[0] + 0.5) * tile, (end[1] + 0.5) * tile)
         next_level = 1 - player.level
         if (v_dist(player.pos, start_pos) > config.LADDER_INTERACT_RADIUS or
-                not self.map.walkable_circle(*end_pos, config.PLAYER_RADIUS, next_level)):
+                not self.map.walkable_circle(*end_pos, config.PLAYER_RADIUS, next_level) or
+                not physics.fire_path_clear(self.map, player.pos, end_pos, config.PLAYER_RADIUS,
+                                            [fire for fire in self.fires if fire.until > self.time])):
             return False
         player.x, player.y = end_pos
         player.level = next_level

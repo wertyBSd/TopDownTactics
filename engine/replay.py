@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TextIO
 
 from .loader import TeamSpec
-from .map import Cover, Door, GameMap, Ladder, Site
+from .map import TILE, Cover, Door, GameMap, Ladder, Site
 from .match import Match
 from .scenarios import ScenarioBomb, ScenarioLoadout
 from .trace import world_snapshot
@@ -137,7 +137,7 @@ def verify_replay(path: Path) -> dict:
                 or header["format_version"] != 1:
             raise ReplayError("ожидался заголовок JSONL версии 1")
         world_version = header.get("world_snapshots")
-        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3)):
+        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3, 4)):
             raise ReplayError("неизвестная версия снимков мира")
         try:
             map_data = header["map"]
@@ -149,6 +149,15 @@ def verify_replay(path: Path) -> dict:
                     Ladder(item["id"], tuple(item["lower"]), tuple(item["upper"]))
                     for item in map_data["ladders"]
                 ]
+            for side in ("attack", "defense"):
+                key = f"{side}_spawn_levels"
+                if key in map_data:
+                    map_options[key] = map_data[key]
+                elif world_version == 3 and "levels" in map_data:
+                    map_options[key] = [
+                        map_data["levels"][int(y // TILE)][int(x // TILE)]
+                        for x, y in map_data[f"{side}_spawns"]
+                    ]
             game_map = GameMap(
                 tiles=map_data["tiles"],
                 attack_spawns=[tuple(pos) for pos in map_data["attack_spawns"]],
@@ -158,6 +167,7 @@ def verify_replay(path: Path) -> dict:
                 covers=[Cover(**cover) for cover in map_data["covers"]],
                 **map_options,
             )
+            game_map._legacy_surface = world_version == 3 and "attack_spawn_levels" not in map_data
             teams = [TeamSpec(name, Path(name + ".py"), _ReplayBot) for name in header["teams"]]
             if len(teams) != 2 or teams[0].name == teams[1].name:
                 raise ReplayError("в заголовке должны быть две разные команды")

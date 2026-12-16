@@ -229,6 +229,35 @@ class TraceTests(unittest.TestCase):
                                 for event in entries))
             self.assertEqual(verify_replay(path)["score"], list(result.score))
 
+    def test_trace_replays_legacy_surface_movement(self):
+        class WalkingBot(IdleBot):
+            def update(self, state):
+                return {"move": (1, 0)}
+
+        levels = [[0] * 40 for _ in range(24)]
+        levels[3][8] = 1
+        game_map = GameMap(levels=levels, attack_spawns=[(240, 112)],
+                           defense_spawns=[(57.6, 611.2)])
+        game_map._legacy_surface = True
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2, WINS_TO_WIN=1):
+            path = Path(directory) / "trace.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                trace = TraceWriter(stream)
+                match = Match(make_spec("alpha", WalkingBot), make_spec("beta"), team_size=1,
+                              seed=12, game_map=game_map, trace=trace)
+                try:
+                    result = match.run_to_end()
+                    trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+                finally:
+                    match.close()
+            entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            entries[0]["world_snapshots"] = 3
+            entries[0]["map"].pop("attack_spawn_levels")
+            entries[0]["map"].pop("defense_spawn_levels")
+            path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
+
 
 if __name__ == "__main__":
     unittest.main()

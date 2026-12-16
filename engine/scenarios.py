@@ -93,6 +93,8 @@ class Scenario:
     loadouts: tuple[ScenarioLoadout, ScenarioLoadout] | None = None
     levels: tuple[tuple[int, ...], ...] | None = None
     ladders: tuple[Ladder, ...] = ()
+    attack_spawn_levels: tuple[int, ...] | None = None
+    defense_spawn_levels: tuple[int, ...] | None = None
 
     def create_map(self, team_size: int) -> GameMap:
         if self.team_sizes is not None:
@@ -109,6 +111,10 @@ class Scenario:
             levels=[list(row) for row in self.levels] if self.levels is not None
                    else [[0] * COLS for _ in range(ROWS)],
             ladders=list(self.ladders),
+            attack_spawn_levels=(list(self.attack_spawn_levels)
+                                 if self.attack_spawn_levels is not None else None),
+            defense_spawn_levels=(list(self.defense_spawn_levels)
+                                  if self.defense_spawn_levels is not None else None),
         )
         if self.planted_bomb is not None and not game_map.walkable_circle(
                 *self.planted_bomb.pos, config.PLAYER_RADIUS):
@@ -153,6 +159,14 @@ def _parse_scenario(raw: Any) -> Scenario:
         if not isinstance(points, list) or not points:
             raise ValueError(f"{name}: {key} должен быть непустым списком")
         spawns.append(tuple(_point(point, f"{name}: {key}") for point in points))
+    spawn_levels = []
+    for key, points in zip(("attack_spawn_levels", "defense_spawn_levels"), spawns):
+        values = raw.get(key)
+        if key in raw and (
+                not isinstance(values, list) or len(values) != len(points) or
+                any(type(level) is not int or level not in (0, 1) for level in values)):
+            raise ValueError(f"{name}: {key} должен содержать уровень 0 или 1 для каждого спавна")
+        spawn_levels.append(tuple(values) if values is not None else None)
     raw_sites = raw.get("sites")
     if not isinstance(raw_sites, list) or len(raw_sites) < 2:
         raise ValueError(f"{name}: нужны как минимум точки A и B")
@@ -240,7 +254,7 @@ def _parse_scenario(raw: Any) -> Scenario:
                         spawns[0], spawns[1], tuple(sites), digest, tuple(doors), tuple(covers),
                         team_sizes, planted_bomb, loadouts,
                         tuple(tuple(row) for row in raw_levels) if raw_levels is not None else None,
-                        tuple(ladders))
+                        tuple(ladders), spawn_levels[0], spawn_levels[1])
     scenario.create_map(1)
     return scenario
 

@@ -1,6 +1,7 @@
 import unittest
 
 from engine import config, physics
+from engine.entities import FireZone
 from engine.map import Door, GameMap, Ladder
 from engine.match import Match
 from tests.helpers import make_spec, put
@@ -23,11 +24,20 @@ class ElevationMovementTests(unittest.TestCase):
         put(self.player, 240, 112)
 
     def test_walking_cannot_cross_height_boundary(self):
+        put(self.player, 272, 112)
+        self.player.level = 1
         for _ in range(6):
+            physics.move_player(self.player, self.match.map, (-1, 0), config.TICK_DT)
+        self.assertEqual(self.player.level, 1)
+        self.assertTrue(self.match.map.walkable_circle(*self.player.pos, config.PLAYER_RADIUS, 1))
+        self.assertEqual(self.match.map.level_at(*self.player.pos), 1)
+
+    def test_lower_level_passes_beneath_balcony(self):
+        for _ in range(18):
             physics.move_player(self.player, self.match.map, (1, 0), config.TICK_DT)
+        self.assertGreater(self.player.x, 272)
         self.assertEqual(self.player.level, 0)
         self.assertTrue(self.match.map.walkable_circle(*self.player.pos, config.PLAYER_RADIUS, 0))
-        self.assertEqual(self.match.map.level_at(*self.player.pos), 0)
 
     def test_explicit_ladder_moves_both_directions_and_cancels_plant(self):
         self.player.is_planting = True
@@ -61,9 +71,15 @@ class ElevationMovementTests(unittest.TestCase):
         self.assertEqual(self.player.defuse_progress, 0)
         self.assertEqual(self.match.bomb.defuse_progress, 0)
 
+    def test_climb_cannot_enter_fire_on_either_level(self):
+        self.match.fires.append(FireZone(272, 112, 6, 10, 0, 0, config.ATTACK))
+        self.assertFalse(self.match._climb_ladder(self.player, "stairs"))
+        self.assertEqual(self.player.level, 0)
+
     def test_spawn_uses_surface_level_and_rejects_height_boundary(self):
         game_map = elevation_map()
         game_map.attack_spawns = [(272, 112)]
+        game_map.attack_spawn_levels = [1]
         game_map.defense_spawns = [(57.6, 611.2)]
         game_map._validate_spawns()
         match = Match(make_spec("high"), make_spec("low"), team_size=1, game_map=game_map)

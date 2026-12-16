@@ -63,6 +63,20 @@ class BenchmarkTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         self.load_set(directory, [{**raw, "levels": bad_levels, "ladders": bad_ladders}])
 
+    def test_scenario_explicit_spawn_levels(self):
+        raw = self.scenario_data()
+        raw["levels"] = [[0] * 40 for _ in range(24)]
+        raw["levels"][3][8] = 1
+        raw["attack_spawns"][0] = [272, 112]
+        raw["attack_spawn_levels"] = [1] + [0] * (len(raw["attack_spawns"]) - 1)
+        with tempfile.TemporaryDirectory() as directory:
+            game_map = self.load_set(directory, [raw])[0].create_map(3)
+            self.assertEqual(game_map.spawn_levels_for(config.ATTACK)[0], 1)
+            self.assertTrue(all(level == 0 for level in game_map.spawn_levels_for(config.DEFENSE)))
+            for bad in (None, [], [True] * len(raw["attack_spawns"])):
+                with self.subTest(levels=bad), self.assertRaises(ValueError):
+                    self.load_set(directory, [{**raw, "attack_spawn_levels": bad}])
+
     def test_seed_schedule_sides_and_summary(self):
         created = []
 

@@ -33,17 +33,17 @@ def move_circle(
     for _ in range(steps):
         nx = x + sx
         if (game_map.walkable_circle(nx, y, radius, level) and
-                _fire_path_clear(game_map, (x, y), (nx, y), radius, fires)):
+                fire_path_clear(game_map, (x, y), (nx, y), radius, fires)):
             x = nx
         ny = y + sy
         if (game_map.walkable_circle(x, ny, radius, level) and
-                _fire_path_clear(game_map, (x, y), (x, ny), radius, fires)):
+                fire_path_clear(game_map, (x, y), (x, ny), radius, fires)):
             y = ny
     return x, y
 
 
-def _fire_path_clear(game_map: GameMap, start, end, radius: float,
-                     fires: Sequence[FireZone]) -> bool:
+def fire_path_clear(game_map: GameMap, start, end, radius: float,
+                    fires: Sequence[FireZone]) -> bool:
     for fire in fires:
         blocked_radius = fire.radius + radius
         start_distance = v_dist(start, fire.pos)
