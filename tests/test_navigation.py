@@ -1,9 +1,14 @@
 """Тесты навигации и антизастревания."""
 
+import contextlib
+import io
 import math
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import main
 from engine import bot_api as api
 from engine import config
 from engine import physics
@@ -86,6 +91,51 @@ class AntiStuckPhysicsTests(unittest.TestCase):
             physics.move_player(p, self.map, (0.7, -0.7), 1 / 60)
             self.assertTrue(self.map.walkable_circle(p.x, p.y))
         self.assertGreater(math.hypot(p.x - 373.0, p.y - 395.0), 20.0)
+
+
+class StuckReportTests(unittest.TestCase):
+    def test_records_only_sustained_attempts_and_closes_at_round_end(self):
+        match = Match(TeamSpec("alpha", Path("alpha.py"), IdleBot),
+                      TeamSpec("beta", Path("beta.py"), IdleBot),
+                      team_size=1, seed=5, track_stuck=True)
+        self.addCleanup(match.close)
+        player = match.players[0]
+        with patch("engine.physics.move_player", return_value=0.0):
+            for _ in range(35):
+                match.time_total += config.TICK_DT
+                match._apply_action(player, {"move": (1, 0)}, config.TICK_DT)
+            self.assertIn("Эпизодов: 0", match.stuck_tracker.report(match.seed))
+            match.time_total += config.TICK_DT
+            match._apply_action(player, {"move": (1, 0)}, config.TICK_DT)
+            self.assertIn("Эпизодов: 1", match.stuck_tracker.report(match.seed))
+            match._apply_action(player, {"move": (0, 0)}, config.TICK_DT)
+            self.assertEqual(len(match.stuck_tracker.completed), 1)
+            for _ in range(36):
+                match.time_total += config.TICK_DT
+                match._apply_action(player, {"move": (1, 0)}, config.TICK_DT)
+            match._finish_round(config.DEFENSE, "time")
+            self.assertEqual(len(match.stuck_tracker.completed), 2)
+            self.assertIn("| alpha | alpha-1 |", match.stuck_tracker.report(match.seed))
+
+    def test_cli_writes_new_report_without_overwriting_existing_file(self):
+        specs = [TeamSpec("alpha", Path("alpha.py"), IdleBot),
+                 TeamSpec("beta", Path("beta.py"), IdleBot)]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stuck_report.md"
+            with patch.object(main, "discover_bots", return_value=specs), \
+                 patch.object(main, "_save_report", return_value=Path("result.txt")), \
+                 patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
+                                ROUND_END_TIME=0.01, WINS_TO_WIN=1), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main.main(["--stuck-report", str(path)]), 2)
+                self.assertEqual(main.main(["--match", "alpha", "beta",
+                                            "--stuck-report", str(path)]), 0)
+                original = path.read_text(encoding="utf-8")
+                self.assertIn("Эпизодов: 0", original)
+                self.assertEqual(main.main(["--match", "alpha", "beta",
+                                            "--stuck-report", str(path)]), 2)
+                self.assertEqual(path.read_text(encoding="utf-8"), original)
 
 
 if __name__ == "__main__":

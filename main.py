@@ -105,10 +105,27 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
 
     started = time.perf_counter()
     match = Match(team_a, team_b, team_size=args.size, seed=args.seed,
-                  honest_info=not args.legacy_info, mode=args.mode, site_policy=args.site_policy)
-    result = match.run_to_end()
+                  honest_info=not args.legacy_info, mode=args.mode, site_policy=args.site_policy,
+                  track_stuck=args.stuck_report is not None)
+    try:
+        result = match.run_to_end()
+    finally:
+        match.close()
     elapsed = time.perf_counter() - started
-    match.close()
+
+    if args.stuck_report is not None:
+        stuck_path = (config.REPORTS_DIR / "stuck_report.md" if args.stuck_report == ""
+                      else Path(args.stuck_report))
+        if match.stuck_tracker is None:
+            raise RuntimeError("Диагностика застреваний не была включена")
+        try:
+            stuck_path.parent.mkdir(parents=True, exist_ok=True)
+            with stuck_path.open("x", encoding="utf-8") as file:
+                file.write(match.stuck_tracker.report(match.seed))
+        except OSError as exc:
+            print(f"Не удалось сохранить отчёт о застреваниях: {exc}", file=sys.stderr)
+            return 2
+        print(f"Застревания: {stuck_path}")
 
     report = _match_report(result)
     path = _save_report(report, "match")
@@ -238,6 +255,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="показать найденных ботов и выйти")
     parser.add_argument("--match", nargs=2, metavar=("TEAM_A", "TEAM_B"),
                         help="посчитать один матч в консоли")
+    parser.add_argument("--stuck-report", nargs="?", const="", metavar="PATH",
+                        help="сохранить отчёт о застреваниях (по умолчанию reports/stuck_report.md)")
     parser.add_argument("--tournament", action="store_true",
                         help="провести круговой турнир в консоли")
     parser.add_argument("--bench", nargs=2, metavar=("TEAM_A", "TEAM_B"),
@@ -271,6 +290,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     if (args.bench_scenarios or args.bench_suite) and not args.bench:
         print("--bench-scenarios и --bench-suite требуют --bench.", file=sys.stderr)
+        return 2
+    if args.stuck_report is not None and not args.match:
+        print("--stuck-report требует --match.", file=sys.stderr)
         return 2
     if args.site_policy == "random" and args.mode != "bomb":
         print("--site-policy random доступен только в режиме бомбы.", file=sys.stderr)

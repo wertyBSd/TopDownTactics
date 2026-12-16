@@ -21,6 +21,7 @@ from .map import GameMap, Smoke, default_covers, default_doors
 from .sandbox import BotRunner, BotTimeout, get_log
 from .scenarios import ScenarioBomb, ScenarioLoadout
 from .state import StateBuilder
+from .stuck import StuckTracker
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
 CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload",
@@ -98,6 +99,7 @@ class Match:
         team_sizes: Optional[Tuple[int, int]] = None,
         planted_bomb: Optional[ScenarioBomb] = None,
         loadouts: Optional[Tuple[ScenarioLoadout, ScenarioLoadout]] = None,
+        track_stuck: bool = False,
     ):
         if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
@@ -117,6 +119,7 @@ class Match:
         if loadouts is not None and (len(loadouts) != 2 or loadouts[0].defuse_kit):
             raise ValueError("Некорректное стартовое снаряжение")
         self.loadouts = loadouts
+        self.stuck_tracker = StuckTracker() if track_stuck else None
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
@@ -308,6 +311,8 @@ class Match:
     # Раунды
     # ------------------------------------------------------------------
     def _start_round(self, number: int) -> None:
+        if self.stuck_tracker is not None:
+            self.stuck_tracker.finish_all()
         self.round_no = number
         self.map.reset_doors()
         self.state_builder.reset_door_knowledge()
@@ -449,6 +454,8 @@ class Match:
         loser_team = next((t for t in self.teams if t.side != winner_side), None)
         if winner_team is None or loser_team is None:
             return
+        if self.stuck_tracker is not None:
+            self.stuck_tracker.finish_all()
 
         winner_team.score += 1
         winner_team.loss_streak = 0
@@ -578,10 +585,14 @@ class Match:
         actions = []
         for player in self.players:
             if not player.alive or player.runner is None:
+                if self.stuck_tracker is not None:
+                    self.stuck_tracker.finish(player.pid)
                 continue
             runner = player.runner
             if runner.disabled or runner.dead:
                 player.last_action = {}
+                if self.stuck_tracker is not None:
+                    self.stuck_tracker.finish(player.pid)
                 continue
             if (self.tick_count + player.pid) % interval == 0:
                 state = self.state_builder.build(player)
@@ -644,6 +655,8 @@ class Match:
 
         # --- Движение ---------------------------------------------------
         moved = 0.0
+        attempted = False
+        start = player.pos
         try:
             move = action.get("move")
             if move is not None and len(move) >= 2:
@@ -651,10 +664,14 @@ class Match:
                 if math.isfinite(mx) and math.isfinite(my):
                     mx = max(-1.0, min(1.0, mx))
                     my = max(-1.0, min(1.0, my))
+                    attempted = math.hypot(mx, my) > 1e-6
                     active_fires = [fire for fire in self.fires if fire.until > self.time]
                     moved = physics.move_player(player, self.map, (mx, my), dt, active_fires)
         except (TypeError, ValueError, IndexError):
             moved = 0.0
+        if self.stuck_tracker is not None:
+            self.stuck_tracker.observe(player, self.round_no, self.time_total, dt,
+                                       attempted, moved, start)
         player.moving = moved > 0.05
         step_volume = min(1.0, moved / (dt * config.BASE_SPEED)) if dt > 0 else 0.0
         audible_step = player.moving and (
