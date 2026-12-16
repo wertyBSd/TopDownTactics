@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import random
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple, TypedDict
 
 from . import combat, config, economy, physics, round as round_rules
@@ -22,6 +22,7 @@ from .sandbox import BotRunner, BotTimeout, get_log
 from .scenarios import ScenarioBomb, ScenarioLoadout
 from .state import StateBuilder
 from .stuck import StuckTracker
+from .trace import TraceWriter
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
 CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload",
@@ -109,6 +110,7 @@ class Match:
         loadouts: Optional[Tuple[ScenarioLoadout, ScenarioLoadout]] = None,
         track_stuck: bool = False,
         team_separation: bool = False,
+        trace: Optional[TraceWriter] = None,
     ):
         if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
@@ -130,6 +132,7 @@ class Match:
         self.loadouts = loadouts
         self.stuck_tracker = StuckTracker() if track_stuck else None
         self.team_separation = bool(team_separation)
+        self.trace = trace
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
@@ -231,6 +234,27 @@ class Match:
         self.state_builder = StateBuilder(self)
         self._runners = [p.runner for p in self.players if p.runner is not None]
         self._defusing_this_tick = False
+        if self.trace is not None:
+            self.trace.write(
+                "header", format_version=1, seed=self.seed,
+                teams=[team.name for team in self.teams], team_size=self.team_size,
+                team_sizes=list(self.team_sizes), honest_info=self.honest_info,
+                mode=self.mode, site_policy=self.site_policy,
+                team_separation=self.team_separation,
+                planted_bomb=asdict(self.planted_bomb) if self.planted_bomb else None,
+                loadouts=[asdict(item) for item in self.loadouts] if self.loadouts else None,
+                map={
+                    "tiles": self.map.tiles,
+                    "attack_spawns": self.map.attack_spawns,
+                    "defense_spawns": self.map.defense_spawns,
+                    "sites": [asdict(site) for site in self.map.sites],
+                    "doors": [{"id": door.id, "c": door.c, "r": door.r,
+                               "state": door.initial_state, "kind": door.kind}
+                              for door in self.map.doors],
+                    "covers": [{"id": cover.id, "c": cover.c, "r": cover.r,
+                                "material": cover.material} for cover in self.map.covers],
+                },
+            )
         if not self._finish_bot_failures():
             self._start_round(1)
 
@@ -342,9 +366,12 @@ class Match:
     def _call_bot(self, player: Player, method: str, *args, timeout=None):
         runner = player.runner
         errors, timeouts, timed_out = runner.total_errors, runner.timeouts, runner.timed_out
+        if self.trace is not None:
+            self.trace.write("call", tick=self.tick_count, round=self.round_no,
+                             player=player.pid, method=method, state=args[0])
         try:
             try:
-                return runner.call(method, *args, timeout=timeout)
+                result = runner.call(method, *args, timeout=timeout)
             except BotTimeout:
                 if not runner.timed_out:
                     raise
@@ -354,7 +381,7 @@ class Match:
                 if not runner.last_error:
                     runner.last_error = f"превышен лимит в {method}()"
                 get_log().write(player.team, method, runner.last_error)
-                return None
+                result = None
         finally:
             if (runner.total_errors > errors or runner.timeouts > timeouts or
                     (runner.timed_out and not timed_out)):
@@ -363,6 +390,12 @@ class Match:
                     "round": self.round_no, "tick": self.tick_count, "time": self.time_total,
                     "message": runner.last_error,
                 })
+        if self.trace is not None:
+            self.trace.write("return", tick=self.tick_count, round=self.round_no,
+                             player=player.pid, method=method, value=result,
+                             state_after=args[0], errors=runner.total_errors,
+                             timeouts=runner.timeouts, timed_out=runner.timed_out)
+        return result
 
     # ------------------------------------------------------------------
     # Раунды

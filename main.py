@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import List, Optional, Sequence
 
@@ -23,6 +24,7 @@ from engine.match import Match, MatchResult
 from engine.round import REASON_LABELS
 from engine.scenarios import Scenario, benchmark_scenarios, load_scenarios
 from engine.tournament import Tournament
+from engine.trace import TraceWriter
 
 
 # ---------------------------------------------------------------------------
@@ -119,13 +121,23 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
         return 2
 
     started = time.perf_counter()
-    match = Match(team_a, team_b, team_size=args.size, seed=args.seed,
-                  honest_info=not args.legacy_info, mode=args.mode, site_policy=args.site_policy,
-                  track_stuck=args.stuck_report is not None, team_separation=args.team_separation)
-    try:
+    with ExitStack() as stack:
+        trace = None
+        if args.trace is not None:
+            try:
+                stream = stack.enter_context(Path(args.trace).open("x", encoding="utf-8"))
+            except OSError as exc:
+                print(f"Не удалось создать журнал: {exc}", file=sys.stderr)
+                return 2
+            trace = TraceWriter(stream)
+        match = Match(team_a, team_b, team_size=args.size, seed=args.seed,
+                      honest_info=not args.legacy_info, mode=args.mode, site_policy=args.site_policy,
+                      track_stuck=args.stuck_report is not None, team_separation=args.team_separation,
+                      trace=trace)
+        stack.callback(match.close)
         result = match.run_to_end()
-    finally:
-        match.close()
+        if trace is not None:
+            trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
     elapsed = time.perf_counter() - started
 
     if args.stuck_report is not None:
@@ -147,6 +159,8 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
     print(report)
     print(f"Время расчёта: {elapsed:.1f} с")
     print(f"Отчёт: {path}")
+    if args.trace is not None:
+        print(f"Журнал наблюдений: {args.trace}")
     return 0
 
 
@@ -310,6 +324,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="посчитать один матч в консоли")
     parser.add_argument("--stuck-report", nargs="?", const="", metavar="PATH",
                         help="сохранить отчёт о застреваниях (по умолчанию reports/stuck_report.md)")
+    parser.add_argument("--trace", metavar="PATH",
+                        help="записать наблюдения и ответы ботов в новый JSONL-файл")
     parser.add_argument("--tournament", action="store_true",
                         help="провести круговой турнир в консоли")
     parser.add_argument("--bench", nargs=2, metavar=("TEAM_A", "TEAM_B"),
@@ -353,6 +369,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     if args.stuck_report is not None and not args.match:
         print("--stuck-report требует --match.", file=sys.stderr)
+        return 2
+    if args.trace is not None and not args.match:
+        print("--trace требует --match.", file=sys.stderr)
         return 2
     if args.site_policy == "random" and args.mode != "bomb":
         print("--site-policy random доступен только в режиме бомбы.", file=sys.stderr)
