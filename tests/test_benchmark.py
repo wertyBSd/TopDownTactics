@@ -199,6 +199,36 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(report["summary"]["greedy_bot"]["errors"], 0)
         self.assertEqual(report["summary"]["turtle_bot"]["errors"], 0)
 
+    def test_scripted_baseline_coordinates_and_uses_only_known_bomb_position(self):
+        specs = {spec.name: spec for spec in discover_bots()}
+        scripted = specs["scripted_strong_bot"]
+        self.assertTrue(scripted.ok)
+        match = Match(scripted, make_spec("defense", scripted.bot_class), team_size=3, seed=3)
+        try:
+            attack_bots = [player.runner.bot for player in match.teams[0].players]
+            defense_bots = [player.runner.bot for player in match.teams[1].players]
+            self.assertEqual(len({bot.site_name for bot in attack_bots}), 1)
+            self.assertEqual(len({bot.site_name for bot in defense_bots}), 2)
+            defender = match.teams[1].players[0]
+            state = match.state_builder.build(defender)
+            state["enemies"] = []
+            state["bomb"].update({"state": "planted", "pos": state["me"]["pos"],
+                                  "knowledge": {"known": False}})
+            self.assertNotIn("defuse", defense_bots[0].update(state))
+            state["bomb"]["knowledge"]["known"] = True
+            self.assertTrue(defense_bots[0].update(state)["defuse"])
+            state["enemies"] = [{"pos": (state["me"]["pos"][0] + 20, state["me"]["pos"][1])}]
+            action = defense_bots[0].update(state)
+            self.assertTrue(action["shoot"])
+            self.assertEqual(action["radio"]["type"], "contact")
+            self.assertNotIn("radio", defense_bots[0].update(state))
+        finally:
+            match.close()
+        with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2,
+                            ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+            report = run_benchmark(scripted, make_spec("idle"), 1, 4, 1)
+        self.assertTrue(all(not entry["result"]["forfeits"] for entry in report["matches"]))
+
     def test_clean_statistics_exclude_both_sides_of_failed_seed(self):
         class FakeMatch:
             def __init__(self, first, second, team_size, seed, honest_info):
