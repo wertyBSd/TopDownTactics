@@ -67,12 +67,14 @@ class StateBuilder:
         self.match = match
         self.legacy_observations = getattr(match, "_legacy_observations", False)
         self.has_elevation = any(1 in row for row in match.map.levels)
+        self.has_collapses = any(cover.collapse_cells for cover in match.map.covers)
         self._static = self._build_static(match)
         self._cache: Dict[int, dict] = {}
         self._enemy_pool: Dict[int, Dict[int, dict]] = {}
         self._mate_pool: Dict[int, Dict[int, dict]] = {}
         self._known_doors: Dict[int, Dict[str, str]] = {}
         self._known_covers: Dict[int, Dict[str, bool]] = {}
+        self._known_rubble: Dict[int, set[Tuple[int, int]]] = {}
         self._door_signatures: Dict[int, tuple] = {}
         self._door_revisions: Dict[int, int] = {}
 
@@ -142,6 +144,7 @@ class StateBuilder:
     def reset_door_knowledge(self) -> None:
         self._known_doors.clear()
         self._known_covers.clear()
+        self._known_rubble.clear()
 
     def remember_door(self, player, door: Door) -> None:
         self._known_doors.setdefault(player.pid, {})[door.id] = door.state
@@ -150,6 +153,7 @@ class StateBuilder:
         game_map = self.match.map
         known = self._known_doors.setdefault(player.pid, {})
         known_covers = self._known_covers.setdefault(player.pid, {})
+        known_rubble = self._known_rubble.setdefault(player.pid, set())
         if self.match.honest_info:
             for item in [*game_map.doors, *game_map.covers]:
                 distance = v_dist(player.pos, item.pos)
@@ -164,11 +168,23 @@ class StateBuilder:
                         known[item.id] = item.state
                     else:
                         known_covers[item.id] = item.broken
+            for c, r in game_map.rubble_cells:
+                pos = ((c + 0.5) * game_map.tile_size, (r + 0.5) * game_map.tile_size)
+                distance = v_dist(player.pos, pos)
+                in_view = distance <= config.PROXIMITY_RADIUS or (
+                    distance <= player.view_range and
+                    abs(angle_diff(angle_to(player.pos, pos), player.angle)) <= player.view_fov / 2
+                )
+                if (player.alive and player.blind <= 0 and in_view and
+                        game_map.los_clear(player.pos, pos, self.match.smokes, ignored_cell=(c, r))):
+                    known_rubble.add((c, r))
             observed = known
             observed_covers = known_covers
+            observed_rubble = known_rubble
         else:
             observed = {door.id: door.state for door in game_map.doors}
             observed_covers = {cover.id: cover.broken for cover in game_map.covers}
+            observed_rubble = game_map.rubble_cells
         signature = (
             tuple((door.id, observed[door.id]) for door in game_map.doors if door.id in observed),
             tuple((cover.id, observed_covers[cover.id]) for cover in game_map.covers
@@ -176,6 +192,8 @@ class StateBuilder:
         )
         if not self.legacy_observations and self.has_elevation:
             signature += (player.level,)
+        if self.has_collapses:
+            signature += (tuple(sorted(observed_rubble)),)
         if signature != self._door_signatures.get(player.pid) or "doors" not in state:
             self._door_signatures[player.pid] = signature
             self._door_revisions[player.pid] = self._door_revisions.get(player.pid, 0) + 1
@@ -201,16 +219,25 @@ class StateBuilder:
                     continue
                 broken = observed_covers[cover.id]
                 covers.append({"id": cover.id, "pos": cover.pos,
-                               "material": cover.material, "broken": broken})
+                               "material": cover.material, "broken": broken,
+                               **({"collapse_cells": cover.collapse_cells}
+                                  if cover.collapse_cells else {})})
                 if not broken:
                     nav[cover.r][cover.c] = 0
                     x, y, w, h = cover.rect
                     walls.append({"x": x, "y": y, "w": w, "h": h,
                                   "penetrable": config.COVER_MATERIALS[cover.material]["damage_mult"] > 0,
                                   "material": cover.material})
+            for c, r in sorted(observed_rubble):
+                nav[r][c] = 0
+                walls.append({"x": c * game_map.tile_size, "y": r * game_map.tile_size,
+                              "w": game_map.tile_size, "h": game_map.tile_size,
+                              "penetrable": False, "material": "rubble"})
             state["doors"] = doors
             state["covers"] = covers
             state["walls"] = walls
+            if not getattr(self.match, "_legacy_collapse_observations", False):
+                state["rubble"] = [{"cell": (c, r)} for c, r in sorted(observed_rubble)]
             if not self.legacy_observations:
                 state["nav_ground"] = nav
                 if player.level == 1:
@@ -306,6 +333,8 @@ class StateBuilder:
             "defuse_kit_mult": config.DEFUSE_KIT_MULT,
             "armor_absorb": config.ARMOR_ABSORB,
         }
+        if getattr(match, "_legacy_collapse_observations", False):
+            state["rules"]["cover_materials"].pop("support")
         active_names = {site.name for site in match.active_sites}
         state["sites"] = [{**site, "active": site["name"] in active_names}
                           for site in self._static["sites"]]

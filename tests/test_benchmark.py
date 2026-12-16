@@ -101,6 +101,17 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.load_set(directory, [raw])
 
+    def test_scenario_loads_collapse_support(self):
+        raw = self.scenario_data()
+        raw["covers"] = [{"id": "support", "cell": [21, 2], "material": "support",
+                          "collapse_cells": [[22, 2]]}]
+        with tempfile.TemporaryDirectory() as directory:
+            game_map = self.load_set(directory, [raw])[0].create_map(3)
+            self.assertEqual(game_map.covers[0].collapse_cells, ((22, 2),))
+            raw["covers"][0]["collapse_cells"] = [[6, 5]]
+            with self.assertRaises(ValueError):
+                self.load_set(directory, [raw])
+
     def test_seed_schedule_sides_and_summary(self):
         created = []
 

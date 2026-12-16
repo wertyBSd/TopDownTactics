@@ -358,13 +358,19 @@ class Renderer:
             rect = pygame.Rect(*cover.rect)
             color = {"wood": (151, 105, 61), "plaster": (196, 187, 162),
                      "barrel": (143, 63, 48), "gas": (105, 146, 97),
-                     "alarm": (216, 173, 52)}[cover.material]
+                     "alarm": (216, 173, 52), "support": (159, 151, 138)}[cover.material]
             if cover.broken:
                 pygame.draw.line(surface, color, rect.topleft, rect.bottomright, 2)
                 pygame.draw.line(surface, color, rect.topright, rect.bottomleft, 2)
             else:
                 pygame.draw.rect(surface, color, rect)
                 pygame.draw.rect(surface, (80, 72, 58), rect, 2)
+        tile = match.map.tile_size
+        for c, r in match.map.rubble_cells:
+            rect = pygame.Rect(c * tile, r * tile, tile, tile)
+            pygame.draw.rect(surface, (104, 100, 96), rect)
+            pygame.draw.line(surface, (165, 157, 145), rect.topleft, rect.bottomright, 2)
+            pygame.draw.line(surface, (165, 157, 145), rect.topright, rect.bottomleft, 2)
 
     def _draw_active_sites(self, surface: pygame.Surface, match) -> None:
         if match.site_policy != "random":

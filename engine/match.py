@@ -10,14 +10,14 @@ from __future__ import annotations
 import math
 import random
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Dict, List, Optional, Sequence, Tuple, TypedDict
 
 from . import combat, config, economy, physics, round as round_rules
 from .entities import Bomb, Decoy, DroppedWeapon, FireZone, Grenade, Hostage, Player
 from .geometry import angle_to, circle_rect_overlap, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
-from .map import GameMap, Smoke, default_covers, default_doors
+from .map import Cover, GameMap, Smoke, default_covers, default_doors
 from .sandbox import BotRunner, BotTimeout, get_log
 from .scenarios import ScenarioBomb, ScenarioLoadout
 from .state import StateBuilder
@@ -237,7 +237,7 @@ class Match:
         self._defusing_this_tick = False
         if self.trace is not None:
             self.trace.write(
-                "header", format_version=1, world_snapshots=8, seed=self.seed,
+                "header", format_version=1, world_snapshots=9, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -273,7 +273,8 @@ class Match:
                                "level": door.level}
                               for door in self.map.doors],
                     "covers": [{"id": cover.id, "c": cover.c, "r": cover.r,
-                                "material": cover.material} for cover in self.map.covers],
+                                "material": cover.material,
+                                "collapse_cells": cover.collapse_cells} for cover in self.map.covers],
                     "levels": self.map.levels,
                     "ladders": [asdict(ladder) for ladder in self.map.ladders],
                 },
@@ -946,6 +947,49 @@ class Match:
         player.level = next_level
         self.add_sound(*end_pos, "step", player.team, player.pid)
         return True
+
+    def collapse(self, support: Cover, owner: Optional[Player]) -> None:
+        cells = set(support.collapse_cells)
+        tile = self.map.tile_size
+        for victim in self.players:
+            if victim.alive and any(
+                    circle_rect_overlap(victim.pos, config.PLAYER_RADIUS,
+                                        (c * tile, r * tile, tile, tile)) for c, r in cells):
+                combat.apply_damage(self, victim, victim.hp + 1, owner, "Обвал", "collapse",
+                                    armor_pen=1.0)
+
+        def buried(pos):
+            return (int(pos[0] // tile), int(pos[1] // tile)) in cells
+
+        def safe_position(pos, level):
+            candidates = [
+                ((c + 0.5) * tile, (r + 0.5) * tile)
+                for r, row in enumerate(self.map.tiles) for c, _ in enumerate(row)
+                if self.map.walkable_circle((c + 0.5) * tile, (r + 0.5) * tile,
+                                            config.PLAYER_RADIUS, level)
+            ]
+            if not candidates:
+                raise RuntimeError(f"Нет безопасной клетки для этажа {level}")
+            return min(candidates, key=lambda point: (v_dist(pos, point), point[1], point[0]))
+
+        if self.bomb.state == "dropped" and buried(self.bomb.pos):
+            self.bomb.x, self.bomb.y = safe_position(self.bomb.pos, self.bomb.level)
+        hostage = self.hostage
+        if hostage is not None and not hostage.rescued:
+            if hostage.carrier is not None:
+                carrier = self.player_by_id(hostage.carrier)
+                if carrier is not None and not carrier.alive:
+                    hostage.x, hostage.y, hostage.level = carrier.x, carrier.y, carrier.level
+                    hostage.carrier = None
+            if hostage.carrier is None and buried(hostage.pos):
+                hostage.x, hostage.y = safe_position(hostage.pos, hostage.level)
+        weapons = []
+        for item in self.dropped_weapons:
+            if buried(item.pos):
+                x, y = safe_position(item.pos, item.level)
+                item = replace(item, x=x, y=y)
+            weapons.append(item)
+        self.dropped_weapons = weapons
 
     def _pickup_hostage(self, player: Player) -> bool:
         hostage = self.hostage

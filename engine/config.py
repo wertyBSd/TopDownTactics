@@ -102,6 +102,7 @@ COVER_MATERIALS = {
     "barrel": {"health": 40.0, "damage_mult": 0.0, "blast_radius": 110.0, "blast_damage": 75.0},
     "gas": {"health": 35.0, "damage_mult": 0.0, "blast_radius": 160.0, "blast_damage": 105.0},
     "alarm": {"health": 25.0, "damage_mult": 0.0},
+    "support": {"health": 70.0, "damage_mult": 0.0},
 }
 
 # Слух

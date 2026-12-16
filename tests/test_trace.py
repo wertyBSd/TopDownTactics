@@ -9,7 +9,7 @@ from unittest.mock import patch
 import main
 from engine import config
 from engine.loader import discover_bots
-from engine.map import GameMap, Ladder, Site
+from engine.map import Cover, GameMap, Ladder, Site
 from engine.match import Match
 from engine.replay import verify_replay
 from engine.sandbox import BotRunner, BotTimeout
@@ -18,6 +18,7 @@ from tests.helpers import IdleBot, make_spec
 
 
 def legacy_observations(entries):
+    legacy_collapse(entries)
     for entry in entries:
         state = entry.get("state") if entry["type"] == "call" else (
             entry.get("state_after") if entry["type"] == "return" else None)
@@ -49,6 +50,7 @@ def legacy_observations(entries):
 
 
 def legacy_object_levels(entries):
+    legacy_collapse(entries)
     for entry in entries:
         state = entry.get("state") if entry["type"] == "call" else (
             entry.get("state_after") if entry["type"] == "return" else None)
@@ -66,6 +68,20 @@ def legacy_object_levels(entries):
                 entry["state"]["hostage"].pop("level", None)
             for door in entry["state"]["doors"]:
                 door.pop("level", None)
+
+
+def legacy_collapse(entries):
+    for entry in entries:
+        state = entry.get("state") if entry["type"] == "call" else (
+            entry.get("state_after") if entry["type"] == "return" else None)
+        if state is not None:
+            state.pop("rubble", None)
+            state["rules"]["cover_materials"].pop("support", None)
+        if entry["type"] == "world":
+            entry["state"].pop("rubble", None)
+            entry["state"].pop("known_rubble", None)
+            for cover in entry["state"]["covers"]:
+                cover.pop("collapse_cells", None)
 
 
 class TraceTests(unittest.TestCase):
@@ -389,8 +405,15 @@ class TraceTests(unittest.TestCase):
                     trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
                 finally:
                     match.close()
-            entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            original = path.read_text(encoding="utf-8")
+            entries = [json.loads(line) for line in original.splitlines()]
+            entries[0]["world_snapshots"] = 8
+            legacy_collapse(entries)
+            path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
+            entries = [json.loads(line) for line in original.splitlines()]
             entries[0]["world_snapshots"] = 7
+            legacy_collapse(entries)
             for entry in entries:
                 if entry["type"] == "world":
                     doors = entry["state"]["doors"]
@@ -403,6 +426,34 @@ class TraceTests(unittest.TestCase):
                     door.pop("level")
             path.write_text("".join(json.dumps(entry) + "\n" for entry in entries),
                             encoding="utf-8")
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
+
+    def test_trace_replays_collapse_and_relocated_bomb(self):
+        class Shooter(IdleBot):
+            def update(self, state):
+                return {"aim": (720, 80), "shoot": True}
+
+        game_map = GameMap(covers=[Cover("support", 21, 2, "support", ((22, 2),))],
+                           attack_spawns=[(720, 80)], defense_spawns=[(656, 80)])
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=3, WINS_TO_WIN=1):
+            path = Path(directory) / "trace.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                trace = TraceWriter(stream)
+                match = Match(make_spec("alpha"), make_spec("beta", Shooter), team_size=1,
+                              seed=12, game_map=game_map, trace=trace)
+                try:
+                    result = match.run_to_end()
+                    trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+                finally:
+                    match.close()
+            entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            self.assertTrue(any(event["type"] == "world" and
+                                event["state"]["rubble"] == [[22, 2]] for event in entries))
+            self.assertTrue(any(event["type"] == "world" and
+                                event["state"]["bomb"]["state"] == "dropped" and
+                                [event["state"]["bomb"]["x"], event["state"]["bomb"]["y"]] != [720, 80]
+                                for event in entries))
             self.assertEqual(verify_replay(path)["score"], list(result.score))
 
 

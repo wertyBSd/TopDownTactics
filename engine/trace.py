@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import TextIO
 
 
-def world_snapshot(match, version: int = 8) -> dict:
+def world_snapshot(match, version: int = 9) -> dict:
     """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
     players = []
     for player in match.players:
@@ -68,6 +68,12 @@ def world_snapshot(match, version: int = 8) -> dict:
     if version < 8:
         for door in snapshot["doors"]:
             door.pop("level")
+    if version < 9:
+        for cover in snapshot["covers"]:
+            cover.pop("collapse_cells")
+    else:
+        snapshot["rubble"] = sorted(match.map.rubble_cells)
+        snapshot["known_rubble"] = {pid: sorted(cells) for pid, cells in builder._known_rubble.items()}
     return snapshot
 
 

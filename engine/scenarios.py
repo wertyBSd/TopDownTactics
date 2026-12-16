@@ -48,6 +48,7 @@ class ScenarioCover:
     c: int
     r: int
     material: str
+    collapse_cells: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -109,7 +110,8 @@ class Scenario:
             defense_spawns=list(self.defense_spawns),
             doors=[Door(door.id, door.c, door.r, door.state, door.kind, door.level)
                    for door in self.doors],
-            covers=[Cover(cover.id, cover.c, cover.r, cover.material) for cover in self.covers],
+            covers=[Cover(cover.id, cover.c, cover.r, cover.material, cover.collapse_cells)
+                    for cover in self.covers],
             levels=[list(row) for row in self.levels] if self.levels is not None
                    else [[0] * COLS for _ in range(ROWS)],
             ladders=list(self.ladders),
@@ -217,12 +219,17 @@ def _parse_scenario(raw: Any) -> Scenario:
         if not isinstance(entry, dict):
             raise ValueError(f"{name}: укрытие должно быть объектом")
         cover_id, cell, material = entry.get("id"), entry.get("cell"), entry.get("material")
+        collapse_cells = entry.get("collapse_cells", [])
         if (not isinstance(cover_id, str) or not cover_id.strip() or
                 not isinstance(cell, list) or len(cell) != 2 or
                 any(type(coordinate) is not int for coordinate in cell) or
-                not isinstance(material, str) or material not in config.COVER_MATERIALS):
+                not isinstance(material, str) or material not in config.COVER_MATERIALS or
+                not isinstance(collapse_cells, list) or
+                any(not isinstance(point, list) or len(point) != 2 or
+                    any(type(value) is not int for value in point) for point in collapse_cells)):
             raise ValueError(f"{name}: некорректное описание укрытия")
-        covers.append(ScenarioCover(cover_id, cell[0], cell[1], material))
+        covers.append(ScenarioCover(cover_id, cell[0], cell[1], material,
+                                    tuple(tuple(point) for point in collapse_cells)))
     raw_sizes = raw.get("team_sizes")
     team_sizes = None
     if "team_sizes" in raw:

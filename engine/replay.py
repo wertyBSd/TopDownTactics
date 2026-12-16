@@ -85,6 +85,7 @@ class _ReplayMatch(Match):
         self._legacy_interactions = world_snapshots is None or world_snapshots < 6
         self._legacy_object_levels = world_snapshots is None or world_snapshots < 7
         self._legacy_door_levels = world_snapshots is None or world_snapshots < 8
+        self._legacy_collapse_observations = world_snapshots is None or world_snapshots < 9
         super().__init__(*args, **kwargs)
         if self.world_snapshots:
             self.playback.check_world(self, self.world_snapshots)
@@ -141,7 +142,7 @@ def verify_replay(path: Path) -> dict:
                 or header["format_version"] != 1:
             raise ReplayError("ожидался заголовок JSONL версии 1")
         world_version = header.get("world_snapshots")
-        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3, 4, 5, 6, 7, 8)):
+        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3, 4, 5, 6, 7, 8, 9)):
             raise ReplayError("неизвестная версия снимков мира")
         try:
             map_data = header["map"]
@@ -168,7 +169,9 @@ def verify_replay(path: Path) -> dict:
                 defense_spawns=[tuple(pos) for pos in map_data["defense_spawns"]],
                 sites=[Site(**site) for site in map_data["sites"]],
                 doors=[Door(**door) for door in map_data["doors"]],
-                covers=[Cover(**cover) for cover in map_data["covers"]],
+                covers=[Cover(cover["id"], cover["c"], cover["r"], cover["material"],
+                              tuple(tuple(cell) for cell in cover.get("collapse_cells", ())))
+                        for cover in map_data["covers"]],
                 **map_options,
             )
             game_map._legacy_surface = world_version == 3 and "attack_spawn_levels" not in map_data

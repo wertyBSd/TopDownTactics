@@ -125,6 +125,7 @@ class Cover:
     c: int
     r: int
     material: str
+    collapse_cells: Tuple[Tuple[int, int], ...] = ()
     health: float = field(init=False)
     broken: bool = field(default=False, init=False)
 
@@ -133,6 +134,12 @@ class Cover:
                 type(self.c) is not int or type(self.r) is not int or
                 not isinstance(self.material, str) or self.material not in config.COVER_MATERIALS):
             raise ValueError("Некорректное разрушаемое укрытие")
+        if (not isinstance(self.collapse_cells, tuple) or
+                any(not isinstance(cell, tuple) or len(cell) != 2 or
+                    any(type(value) is not int for value in cell) for cell in self.collapse_cells) or
+                len(set(self.collapse_cells)) != len(self.collapse_cells) or
+                (self.material == "support") != bool(self.collapse_cells)):
+            raise ValueError("Некорректные клетки обвала опоры")
         self.health = config.COVER_MATERIALS[self.material]["health"]
 
     @property
@@ -291,6 +298,21 @@ class GameMap:
             cells.add(cell)
             if isinstance(item, Door) and item.level == 1 and self.levels[item.r][item.c] != 1:
                 raise ValueError(f"Для двери нет верхней площадки: {item.id}")
+        collapse_cells = {cell for cover in self.covers for cell in cover.collapse_cells}
+        for c, r in collapse_cells:
+            if (not (1 <= c < COLS - 1 and 1 <= r < ROWS - 1) or
+                    self.tiles[r][c] != EMPTY or (c, r) in cells or
+                    any(circle_rect_overlap(site.pos, site.radius, (c * TILE, r * TILE, TILE, TILE))
+                        for site in self.sites)):
+                raise ValueError(f"Некорректная клетка обвала: {(c, r)}")
+        if collapse_cells:
+            for level in (0, 1):
+                floor_cells = {(c, r) for r in range(1, ROWS - 1)
+                               for c in range(1, COLS - 1)
+                               if self.tiles[r][c] == EMPTY and
+                               (level == 0 or self.levels[r][c] == 1)}
+                if floor_cells and not floor_cells - collapse_cells - cells:
+                    raise ValueError(f"Нет безопасной клетки для этажа {level}")
         self.static_walls = merge_tiles(self.tiles, SOLID) + merge_tiles(self.tiles, PENETRABLE)
         self._refresh_doors()
         self._validate_spawns()
@@ -323,14 +345,18 @@ class GameMap:
         self.opaque_door_cells = {(door.c, door.r) for door in self.doors
                                   if door.state == "closed" and door.kind == "door"}
         cover_cells = {(cover.c, cover.r) for cover in self.covers if not cover.broken}
-        self.blocked_cells = self.closed_door_cells | cover_cells
-        self.opaque_cells = self.opaque_door_cells | cover_cells
+        self.rubble_cells = {cell for cover in self.covers if cover.broken
+                             for cell in cover.collapse_cells}
+        self.blocked_cells = self.closed_door_cells | cover_cells | self.rubble_cells
+        self.opaque_cells = self.opaque_door_cells | cover_cells | self.rubble_cells
         self.walls = self.static_walls + [
             Wall(*door.rect, penetrable=door.kind == "window",
                  transparent=door.kind == "window")
             for door in self.doors if door.state == "closed"
         ] + [Wall(*cover.rect, penetrable=config.COVER_MATERIALS[cover.material]["damage_mult"] > 0)
-             for cover in self.covers if not cover.broken]
+             for cover in self.covers if not cover.broken] + [
+            Wall(c * TILE, r * TILE, TILE, TILE) for c, r in sorted(self.rubble_cells)
+        ]
         self.wall_rects = [wall.rect for wall in self.walls]
 
     def set_door_state(self, door: Door, state: str) -> None:
@@ -480,13 +506,16 @@ class GameMap:
         return best
 
     def los_clear(self, a: Vec, b: Vec, smokes: Sequence[Smoke] = (),
-                  ignored_door: Optional[Union[Door, Cover]] = None) -> bool:
+                  ignored_door: Optional[Union[Door, Cover]] = None,
+                  ignored_cell: Optional[Tuple[int, int]] = None) -> bool:
         """Есть ли прямая видимость между точками (стены и дым блокируют).
 
         Трассировка идёт по тайловой сетке (DDA), а не по объединённым
         прямоугольникам: тайлов меньше, и проверка типа клетки дешевле
         пересечения отрезка с AABB.
         """
+        if ignored_door is not None:
+            ignored_cell = (ignored_door.c, ignored_door.r)
         x0, y0 = a
         x1, y1 = b
         dx = x1 - x0
@@ -497,7 +526,7 @@ class GameMap:
             if (0 <= c < COLS and 0 <= r < ROWS and
                     (tiles[r][c] != EMPTY or
                      ((c, r) in self.opaque_cells and
-                      (ignored_door is None or (c, r) != (ignored_door.c, ignored_door.r))))):
+                      (ignored_cell is None or (c, r) != ignored_cell)))):
                 return False
             return True
 
@@ -517,7 +546,7 @@ class GameMap:
                 break
             if (tiles[r][c] != EMPTY or
                     ((c, r) in self.opaque_cells and
-                     (ignored_door is None or (c, r) != (ignored_door.c, ignored_door.r)))):
+                     (ignored_cell is None or (c, r) != ignored_cell))):
                 return False
             if t_max_x < t_max_y:
                 if t_max_x > 1.0:

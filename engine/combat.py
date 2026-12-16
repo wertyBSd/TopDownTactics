@@ -302,6 +302,8 @@ def destroy_cover(match, cover, owner: Optional[Player]) -> None:
     while pending:
         item = pending.pop()
         properties = config.COVER_MATERIALS[item.material]
+        if item.material == "support":
+            match.collapse(item, owner)
         if item.material == "alarm":
             match.add_sound(*item.pos, "alarm", team, -1)
             continue

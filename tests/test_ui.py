@@ -8,7 +8,7 @@ import pygame
 from ui.app import App
 from ui.renderer import MAP_H, MAP_W, SCREEN_H, SCREEN_W, Renderer, ray_end
 from engine.loader import TeamSpec
-from engine.map import GameMap, Ladder
+from engine.map import Cover, GameMap, Ladder
 from engine.match import Match
 from tests.helpers import make_match, make_spec
 
@@ -168,6 +168,15 @@ class MapInputTests(unittest.TestCase):
         surface = pygame.Surface((SCREEN_W, SCREEN_H))
         renderer.draw_match(surface, match)
         self.assertIsNotNone(renderer._map_surface)
+
+    def test_rubble_renders_after_support_is_destroyed(self):
+        game_map = GameMap(covers=[Cover("support", 21, 2, "support", ((22, 2),))])
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1, game_map=game_map)
+        self.addCleanup(match.close)
+        game_map.destroy_cover(game_map.covers[0])
+        surface = pygame.Surface((MAP_W, MAP_H))
+        Renderer.__new__(Renderer)._draw_doors(surface, match)
+        self.assertEqual(surface.get_at((714, 84))[:3], (104, 100, 96))
 
 
 if __name__ == "__main__":
