@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from engine.benchmark import run_benchmark
-from engine import config
+from engine import combat, config
 from engine.loader import discover_bots
 from engine.map import GameMap
 from engine.match import Match
@@ -59,6 +59,8 @@ class BenchmarkTests(unittest.TestCase):
                 self.buy_log = [{"team": first.name, "item": " ARMOR ", "ok": True}]
                 self.grenades_thrown = [4, 2]
                 self.position_heatmaps = [{}, {}]
+                self.trade_kills = [0, 0]
+                self.trade_deaths = [0, 0]
                 created.append(self)
 
             def run_to_end(self):
@@ -128,6 +130,8 @@ class BenchmarkTests(unittest.TestCase):
                 self.buy_log = []
                 self.grenades_thrown = [0, 0]
                 self.position_heatmaps = [{}, {}]
+                self.trade_kills = [0, 0]
+                self.trade_deaths = [0, 0]
 
             def run_to_end(self):
                 failed = self.seed == 2 and self.first.name == "alpha"
@@ -155,6 +159,26 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIsNone(failed_only["summary"]["alpha"]["grenades_per_round_win"])
         self.assertIsNone(failed_only["summary"]["alpha"]["plant_conversion"])
         self.assertIsNone(failed_only["summary"]["alpha"]["first_contact_mean_seconds"])
+        self.assertIsNone(failed_only["summary"]["alpha"]["trade_ratio"])
+
+    def test_benchmark_reports_trade_kills_and_deaths(self):
+        def finish(match):
+            attacker = match.teams[0].players[0]
+            first_defender, second_defender = match.teams[1].players
+            combat.apply_damage(match, first_defender, 1000, attacker)
+            match.time_total += 1
+            combat.apply_damage(match, attacker, 1000, second_defender)
+            match._finish_round(config.DEFENSE, "elimination")
+            return match.result()
+
+        with patch("engine.match.Match.run_to_end", finish):
+            report = run_benchmark(make_spec("alpha"), make_spec("beta"), 2, 1, 1)
+        for entry in report["matches"]:
+            first, second = entry["result"]["teams"]
+            self.assertEqual(entry["trades"][first], {"kills": 0, "deaths": 1})
+            self.assertEqual(entry["trades"][second], {"kills": 1, "deaths": 0})
+        for team in ("alpha", "beta"):
+            self.assertEqual(report["summary"][team]["trade_ratio"], 1.0)
 
     def test_cli_passes_benchmark_arguments(self):
         specs = [make_spec("alpha"), make_spec("beta")]

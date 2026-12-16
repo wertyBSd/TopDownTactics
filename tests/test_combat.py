@@ -16,6 +16,28 @@ def no_spread(match: Match) -> None:
 
 
 class DamageTests(unittest.TestCase):
+    def test_trade_kills_respect_window_and_round_boundary(self):
+        match = make_match(team_size=2)
+        self.addCleanup(match.close)
+        a0, a1 = match.teams[0].players
+        b0, b1 = match.teams[1].players
+        combat.apply_damage(match, b0, 1000, a0)
+        match.time_total += config.TRADE_WINDOW
+        combat.apply_damage(match, a0, 1000, b1)
+        self.assertEqual(match.trade_kills, [0, 1])
+        self.assertEqual(match.trade_deaths, [1, 0])
+        match._start_round(2)
+        combat.apply_damage(match, a1, 1000, b0)
+        match.time_total += config.TRADE_WINDOW + 0.01
+        combat.apply_damage(match, b0, 1000, a0)
+        self.assertEqual(match.trade_kills, [0, 1])
+        self.assertEqual(match.trade_deaths, [1, 0])
+        match._start_round(3)
+        combat.apply_damage(match, b1, 1000, a1)
+        match._start_round(4)
+        combat.apply_damage(match, a1, 1000, b0)
+        self.assertEqual(match.trade_kills, [0, 1])
+
     def test_default_grenade_lands_at_target_when_unobstructed(self):
         match = make_match()
         self.addCleanup(match.close)

@@ -179,6 +179,9 @@ class Match:
         self.buy_log: List[dict] = []
         self.grenades_thrown = [0 for _ in self.teams]
         self.position_heatmaps: List[Dict[Tuple[int, int], int]] = [{}, {}]
+        self.trade_kills = [0, 0]
+        self.trade_deaths = [0, 0]
+        self._recent_kills: List[Tuple[float, int, int]] = []
         self.sound_seq = 0
         self.radio_seq = 0
 
@@ -324,6 +327,7 @@ class Match:
         if self.stuck_tracker is not None:
             self.stuck_tracker.finish_all()
         self.round_no = number
+        self._recent_kills.clear()
         self.first_contacts: list[Optional[float]] = [None, None]
         self.map.reset_doors()
         self.state_builder.reset_door_knowledge()
@@ -921,6 +925,15 @@ class Match:
 
     def add_kill(self, killer: Optional[Player], victim: Player,
                  weapon_name: str, cause: str) -> None:
+        self._recent_kills = [entry for entry in self._recent_kills
+                              if self.time_total - entry[0] <= config.TRADE_WINDOW]
+        if killer is not None and killer.team_index != victim.team_index:
+            if any(previous_killer == victim.pid and
+                   self.players_by_id[previous_victim].team_index == killer.team_index
+                   for _, previous_killer, previous_victim in self._recent_kills):
+                self.trade_kills[killer.team_index] += 1
+                self.trade_deaths[victim.team_index] += 1
+            self._recent_kills.append((self.time_total, killer.pid, victim.pid))
         self.killfeed.append({
             "killer": killer.name if killer else "—",
             "victim": victim.name,

@@ -109,6 +109,11 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                                     in sorted(match.position_heatmaps[team.index].items())]
                         for team in match.teams
                     },
+                    "trades": {
+                        team.name: {"kills": match.trade_kills[team.index],
+                                    "deaths": match.trade_deaths[team.index]}
+                        for team in match.teams
+                    },
                 })
             finally:
                 match.close()
@@ -150,6 +155,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         planted_rounds = planted_round_wins = 0
         first_contacts = []
         visited_zone_match_total = position_samples = 0
+        trade_kills = trade_deaths = 0
         for index, entry in enumerate(matches):
             result = entry["result"]
             for round_result in result.get("round_history", []):
@@ -180,6 +186,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             heatmap = entry["heatmaps"][team.name]
             visited_zone_match_total += len(heatmap)
             position_samples += sum(cell[2] for cell in heatmap)
+            trade_kills += entry["trades"][team.name]["kills"]
+            trade_deaths += entry["trades"][team.name]["deaths"]
         clean_wins_by_seed = [
             sum(entry["result"]["winner"] == team.name for entry in pair)
             for pair in clean_pairs
@@ -207,6 +215,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             "visited_zone_match_total": visited_zone_match_total,
             "map_coverage_fraction_mean": visited_zone_match_total / (len(matches) * COLS * ROWS),
             "position_samples": position_samples,
+            "trade_kills": trade_kills, "trade_deaths": trade_deaths,
+            "trade_ratio": trade_kills / trade_deaths if trade_deaths else None,
             "decision_calls": decision_calls,
             "decision_duration_ms": decision_duration_ms,
             "decision_mean_ms": (decision_duration_ms / decision_calls
@@ -229,6 +239,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         "elo_initial": ELO_INITIAL, "elo_k": ELO_K, "elo_matches": rated_matches,
         "heatmap": {"tile_size": TILE, "columns": COLS, "rows": ROWS,
                     "sample_seconds": config.TICK_DT},
+        "trade_window_seconds": config.TRADE_WINDOW,
         "honest_info": honest_info,
         "mode": mode,
         "site_policy": site_policy,
