@@ -19,6 +19,7 @@ from .geometry import angle_to, circle_rect_overlap, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
 from .map import GameMap, Smoke, default_covers, default_doors
 from .sandbox import BotRunner, BotTimeout, get_log
+from .scenarios import ScenarioBomb
 from .state import StateBuilder
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
@@ -95,6 +96,7 @@ class Match:
         mode: str = "bomb",
         site_policy: str = "all",
         team_sizes: Optional[Tuple[int, int]] = None,
+        planted_bomb: Optional[ScenarioBomb] = None,
     ):
         if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
@@ -102,18 +104,27 @@ class Match:
             raise ValueError(f"Неизвестный выбор точек: {site_policy}")
         if site_policy == "random" and mode != "bomb":
             raise ValueError("Случайная точка доступна только в режиме бомбы")
+        if planted_bomb is not None and (mode != "bomb" or site_policy != "all"):
+            raise ValueError("Заложенная бомба требует режим bomb и все активные точки")
         if team_sizes is not None and (
                 len(team_sizes) != 2 or any(type(size) is not int or
                     not 1 <= size <= config.MAX_TEAM_SIZE for size in team_sizes)):
             raise ValueError("Некорректные размеры команд")
         self.mode = mode
         self.site_policy = site_policy
+        self.planted_bomb = planted_bomb
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
                     GameMap(doors=default_doors(), covers=default_covers()))
         if not self.map.sites:
             raise ValueError("На карте нет игровых точек")
+        if planted_bomb is not None:
+            site = self.map.site_by_name(planted_bomb.site)
+            if (site is None or not 0 < planted_bomb.timer <= config.BOMB_TIMER or
+                    v_dist(planted_bomb.pos, site.pos) > site.radius or
+                    not self.map.walkable_circle(*planted_bomb.pos, config.PLAYER_RADIUS)):
+                raise ValueError("Некорректная исходная позиция или таймер бомбы")
         if mode in ("hostage", "vip") and (not self.map.sites or
                 not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS)):
             raise ValueError("Точка заложника или эвакуации VIP недоступна")
@@ -334,7 +345,8 @@ class Match:
 
         attack_team = self.teams[0] if self.teams[0].side == config.ATTACK else self.teams[1]
         attackers = [p for p in attack_team.players if p.alive]
-        carrier = self.rng.choice(attackers) if attackers and self.mode in ("bomb", "vip") else None
+        carrier = (self.rng.choice(attackers) if attackers and self.mode in ("bomb", "vip")
+                   and self.planted_bomb is None else None)
         for player in self.players:
             player.has_bomb = False
         if self.mode in ("hostage", "vip"):
@@ -344,6 +356,11 @@ class Match:
             self.vip_id = carrier.pid if self.mode == "vip" and carrier is not None else None
             self.bomb.reset(None)
             self.bomb.state = "inactive"
+        elif self.planted_bomb is not None:
+            self.bomb.reset(None, self.planted_bomb.pos)
+            self.bomb.state = "planted"
+            self.bomb.site = self.planted_bomb.site
+            self.bomb.timer = self.planted_bomb.timer
         elif carrier is not None:
             carrier.has_bomb = True
             self.bomb.reset(carrier.pid, carrier.pos)

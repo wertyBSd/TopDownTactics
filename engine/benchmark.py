@@ -43,6 +43,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         raise ValueError(f"Неизвестный выбор точек: {site_policy}")
     if site_policy == "random" and mode != "bomb":
         raise ValueError("Случайная точка доступна только в режиме бомбы")
+    if scenario and scenario.planted_bomb is not None and (mode != "bomb" or site_policy != "all"):
+        raise ValueError("Заложенная бомба требует режим bomb и все активные точки")
 
     matches: List[dict] = []
     for current_seed in range(seed, seed + seed_count):
@@ -50,6 +52,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             map_args = {"game_map": scenario.create_map(team_size)} if scenario else {}
             if scenario and scenario.team_sizes is not None:
                 map_args["team_sizes"] = scenario.team_sizes
+            if scenario and scenario.planted_bomb is not None:
+                map_args["planted_bomb"] = scenario.planted_bomb
             if site_policy == "random":
                 match = Match(first, second, team_size=team_size, seed=current_seed,
                               honest_info=honest_info, site_policy=site_policy, **map_args)

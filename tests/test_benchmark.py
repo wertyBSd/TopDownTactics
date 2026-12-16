@@ -10,6 +10,8 @@ from unittest.mock import patch
 from engine.benchmark import run_benchmark
 from engine import config
 from engine.map import GameMap
+from engine.match import Match
+from engine import round as round_rules
 from engine.scenarios import load_scenarios
 from tests.helpers import make_spec
 import main
@@ -285,6 +287,54 @@ class BenchmarkTests(unittest.TestCase):
             output = json.loads(next(Path(directory).glob("bench_*.json")).read_text(encoding="utf-8"))
             self.assertEqual(output["scenarios"][0]["initial_side_sizes"],
                              {"attack": 1, "defense": 2})
+
+    def test_planted_bomb_scenario_runs_and_resets_each_round(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            raw["team_sizes"] = {"attack": 1, "defense": 2}
+            raw["planted_bomb"] = {"site": "A", "pos": raw["sites"][0]["pos"],
+                                   "timer": 0.05}
+            scenario = self.load_set(directory, [raw])[0]
+            match = Match(make_spec("alpha"), make_spec("beta"), team_size=1, seed=4,
+                          game_map=scenario.create_map(1), planted_bomb=scenario.planted_bomb)
+            self.addCleanup(match.close)
+            self.assertEqual(match.bomb.state, "planted")
+            self.assertEqual(match.bomb.site, "A")
+            self.assertEqual(match.bomb.timer, 0.05)
+            self.assertTrue(all(not player.has_bomb for player in match.players))
+            self.assertEqual(match.teams[0].players[0].money, config.START_MONEY)
+            match.tick()
+            self.assertEqual(match.bomb.timer, 0.05)
+            defender = match.teams[1].players[0]
+            defender.x, defender.y = match.bomb.pos
+            round_rules.update_defuse(match, defender, True, config.DEFUSE_TIME)
+            self.assertEqual(match.bomb.state, "defused")
+            match._start_round(2)
+            self.assertEqual((match.bomb.state, match.bomb.timer), ("planted", 0.05))
+            with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
+                                ROUND_END_TIME=0.01, WINS_TO_WIN=2):
+                report = run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 4, 1,
+                                       scenario=scenario)
+            for entry in report["matches"]:
+                history = entry["result"]["round_history"]
+                self.assertEqual(len(history), 2)
+                self.assertTrue(all(round_["reason"] == "bomb_exploded" for round_ in history))
+                self.assertFalse(entry["result"]["forfeits"])
+            for mode, policy in (("vip", "all"), ("bomb", "random")):
+                with self.subTest(mode=mode, policy=policy), self.assertRaisesRegex(ValueError, "бомба"):
+                    run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 4, 1,
+                                  scenario=scenario, mode=mode, site_policy=policy)
+
+    def test_planted_bomb_rejects_invalid_scenario(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            for bomb in (None, {}, {"site": "Z", "pos": [1, 1], "timer": 10},
+                         {"site": "A", "pos": [1, 1], "timer": 10},
+                         {"site": "A", "pos": raw["sites"][0]["pos"], "timer": 0},
+                         {"site": "A", "pos": raw["sites"][0]["pos"], "timer": config.BOMB_TIMER + 1}):
+                raw["planted_bomb"] = bomb
+                with self.subTest(bomb=bomb), self.assertRaises(ValueError):
+                    self.load_set(directory, [raw])
 
     def test_invalid_scenarios_are_rejected_before_benchmark(self):
         with tempfile.TemporaryDirectory() as directory:

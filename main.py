@@ -171,6 +171,9 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
             scenarios = load_scenarios(Path(args.bench_scenarios))
             for scenario in scenarios:
                 game_map = scenario.create_map(args.size)
+                if scenario.planted_bomb is not None and (
+                        args.mode != "bomb" or args.site_policy != "all"):
+                    raise ValueError("Заложенная бомба требует режим bomb и все активные точки")
                 if (args.mode in ("hostage", "vip") and
                         not game_map.walkable_circle(*game_map.sites[0].pos, config.PLAYER_RADIUS)):
                     raise ValueError(f"{scenario.name}: точка заложника или VIP недоступна")

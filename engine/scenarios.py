@@ -49,6 +49,13 @@ class ScenarioCover:
 
 
 @dataclass(frozen=True)
+class ScenarioBomb:
+    site: str
+    pos: tuple[float, float]
+    timer: float
+
+
+@dataclass(frozen=True)
 class Scenario:
     name: str
     tiles: tuple[tuple[int, ...], ...]
@@ -59,13 +66,14 @@ class Scenario:
     doors: tuple[ScenarioDoor, ...] = ()
     covers: tuple[ScenarioCover, ...] = ()
     team_sizes: tuple[int, int] | None = None
+    planted_bomb: ScenarioBomb | None = None
 
     def create_map(self, team_size: int) -> GameMap:
         if self.team_sizes is not None:
             team_size = max(self.team_sizes)
         if min(len(self.attack_spawns), len(self.defense_spawns)) < team_size:
             raise ValueError(f"{self.name}: недостаточно точек спавна для состава {team_size}")
-        return GameMap(
+        game_map = GameMap(
             tiles=[list(row) for row in self.tiles],
             sites=list(self.sites),
             attack_spawns=list(self.attack_spawns),
@@ -73,6 +81,10 @@ class Scenario:
             doors=[Door(door.id, door.c, door.r, door.state, door.kind) for door in self.doors],
             covers=[Cover(cover.id, cover.c, cover.r, cover.material) for cover in self.covers],
         )
+        if self.planted_bomb is not None and not game_map.walkable_circle(
+                *self.planted_bomb.pos, config.PLAYER_RADIUS):
+            raise ValueError(f"{self.name}: позиция бомбы недоступна")
+        return game_map
 
 
 def _parse_scenario(raw: Any) -> Scenario:
@@ -149,11 +161,24 @@ def _parse_scenario(raw: Any) -> Scenario:
                     for value in raw_sizes.values())):
             raise ValueError(f"{name}: team_sizes должен задавать attack и defense от 1 до {config.MAX_TEAM_SIZE}")
         team_sizes = (raw_sizes["attack"], raw_sizes["defense"])
+    planted_bomb = None
+    if "planted_bomb" in raw:
+        bomb = raw["planted_bomb"]
+        if not isinstance(bomb, dict) or set(bomb) != {"site", "pos", "timer"}:
+            raise ValueError(f"{name}: planted_bomb должен задавать site, pos и timer")
+        site = next((item for item in sites if item.name == bomb["site"]), None)
+        if site is None:
+            raise ValueError(f"{name}: неизвестная точка бомбы")
+        pos = _point(bomb["pos"], f"{name}: позиция бомбы")
+        timer = _number(bomb["timer"], f"{name}: таймер бомбы")
+        if not 0 < timer <= config.BOMB_TIMER or math.dist(pos, site.pos) > site.radius:
+            raise ValueError(f"{name}: неверная позиция или таймер бомбы")
+        planted_bomb = ScenarioBomb(site.name, pos, timer)
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"),
                                       ensure_ascii=False).encode("utf-8")).hexdigest()
     scenario = Scenario(name, tuple(tuple(row) for row in tiles),
                         spawns[0], spawns[1], tuple(sites), digest, tuple(doors), tuple(covers),
-                        team_sizes)
+                        team_sizes, planted_bomb)
     scenario.create_map(1)
     return scenario
 
