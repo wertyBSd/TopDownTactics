@@ -66,12 +66,16 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                     }
                     for team in match.teams
                 }
+                grenades_thrown = {
+                    team.name: match.grenades_thrown[team.index] for team in match.teams
+                }
                 matches.append({
                     "result": result.to_dict(),
                     "errors": errors,
                     "timeouts": timeouts,
                     "spending": spending,
                     "decisions": decisions,
+                    "grenades_thrown": grenades_thrown,
                 })
             finally:
                 match.close()
@@ -90,9 +94,12 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         wins = losses = draws = forfeits = errors = timeouts = spending = 0
         decision_calls = 0
         decision_duration_ms = 0.0
+        round_wins = 0
+        grenades_thrown = 0
         for index, entry in enumerate(matches):
             result = entry["result"]
             side = result["teams"].index(team.name)
+            round_wins += result["score"][side]
             diffs.append(result["score"][side] - result["score"][1 - side])
             won = result["winner"] == team.name
             wins += won
@@ -108,6 +115,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             spending += entry["spending"][team.name]
             decision_calls += entry["decisions"][team.name]["calls"]
             decision_duration_ms += entry["decisions"][team.name]["duration_ms"]
+            grenades_thrown += entry["grenades_thrown"][team.name]
         clean_wins_by_seed = [
             sum(entry["result"]["winner"] == team.name for entry in pair)
             for pair in clean_pairs
@@ -121,6 +129,10 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             "round_diff_median": statistics.median(diffs),
             "round_diff_min": min(diffs), "round_diff_max": max(diffs),
             "errors": errors, "timeouts": timeouts, "spending": spending,
+            "round_wins": round_wins,
+            "spending_per_round_win": spending / round_wins if round_wins else None,
+            "grenades_thrown": grenades_thrown,
+            "grenades_per_round_win": grenades_thrown / round_wins if round_wins else None,
             "decision_calls": decision_calls,
             "decision_duration_ms": decision_duration_ms,
             "decision_mean_ms": (decision_duration_ms / decision_calls

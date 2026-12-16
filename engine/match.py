@@ -124,6 +124,7 @@ class Match:
         self.events: List[dict] = []
         self.killfeed: List[dict] = []
         self.buy_log: List[dict] = []
+        self.grenades_thrown = [0 for _ in self.teams]
         self.sound_seq = 0
         self.radio_seq = 0
 

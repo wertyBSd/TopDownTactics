@@ -23,6 +23,7 @@ class DamageTests(unittest.TestCase):
         put(attacker, 1030, 115)
         attacker.grenades["smoke"] = 1
         self.assertTrue(combat.throw_grenade(match, attacker, "smoke", (1080, 115)))
+        self.assertEqual(match.grenades_thrown, [1, 0])
         combat.update_grenades(match, config.GRENADE_TRAVEL / 2)
         self.assertAlmostEqual(match.grenades[0].x, 1055)
         self.assertFalse(match.smokes)
@@ -56,6 +57,7 @@ class DamageTests(unittest.TestCase):
                 log.return_value.write.assert_called_once()
                 self.assertEqual(attacker.grenades["he"], 1)
                 self.assertEqual(match.grenades, [])
+                self.assertEqual(match.grenades_thrown, [0, 0])
 
     def test_grenade_fuse_can_outlast_maximum_travel_distance(self):
         match = make_match()

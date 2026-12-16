@@ -48,11 +48,13 @@ class BenchmarkTests(unittest.TestCase):
                                          decision_calls=2 if seed == 10 else 4,
                                          decision_duration=0.01 if seed == 10 else 0.04)
                 self.teams = [
-                    SimpleNamespace(name=team.name, players=[SimpleNamespace(runner=runner)],
+                    SimpleNamespace(index=index, name=team.name,
+                                    players=[SimpleNamespace(runner=runner)],
                                     bundle=SimpleNamespace(errors=[], constructor_timeouts=0))
-                    for team in (first, second)
+                    for index, team in enumerate((first, second))
                 ]
                 self.buy_log = [{"team": first.name, "item": " ARMOR ", "ok": True}]
+                self.grenades_thrown = [4, 2]
                 created.append(self)
 
             def run_to_end(self):
@@ -75,6 +77,10 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(report["summary"]["alpha"]["clean_win_rate_ci95"], [0.5, 0.5])
         self.assertEqual(report["summary"]["alpha"]["round_diff_median"], 0)
         self.assertEqual(report["summary"]["alpha"]["spending"], 2 * 650)
+        self.assertEqual(report["summary"]["alpha"]["round_wins"], 32)
+        self.assertEqual(report["summary"]["alpha"]["spending_per_round_win"], 1300 / 32)
+        self.assertEqual(report["summary"]["alpha"]["grenades_thrown"], 12)
+        self.assertEqual(report["summary"]["alpha"]["grenades_per_round_win"], 12 / 32)
         self.assertEqual(report["summary"]["alpha"]["decision_calls"], 12)
         self.assertAlmostEqual(report["summary"]["alpha"]["decision_mean_ms"], 100 / 12)
         self.assertEqual(report["matches"][0]["decisions"]["alpha"],
@@ -94,11 +100,12 @@ class BenchmarkTests(unittest.TestCase):
             def __init__(self, first, second, team_size, seed, honest_info):
                 self.first, self.second, self.seed = first, second, seed
                 self.teams = [
-                    SimpleNamespace(name=team.name, players=[],
+                    SimpleNamespace(index=index, name=team.name, players=[],
                                     bundle=SimpleNamespace(errors=[], constructor_timeouts=0))
-                    for team in (first, second)
+                    for index, team in enumerate((first, second))
                 ]
                 self.buy_log = []
+                self.grenades_thrown = [0, 0]
 
             def run_to_end(self):
                 failed = self.seed == 2 and self.first.name == "alpha"
@@ -122,6 +129,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(failed_only["clean_seed_pairs"], 0)
         self.assertIsNone(failed_only["summary"]["alpha"]["clean_win_rate"])
         self.assertIsNone(failed_only["summary"]["alpha"]["decision_mean_ms"])
+        self.assertIsNone(failed_only["summary"]["alpha"]["spending_per_round_win"])
+        self.assertIsNone(failed_only["summary"]["alpha"]["grenades_per_round_win"])
 
     def test_cli_passes_benchmark_arguments(self):
         specs = [make_spec("alpha"), make_spec("beta")]

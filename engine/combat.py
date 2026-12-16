@@ -268,6 +268,7 @@ def throw_grenade(match, player: Player, kind: str,
         team=player.team, side=player.side,
         vx=direction[0] * speed, vy=direction[1] * speed,
     ))
+    match.grenades_thrown[player.team_index] += 1
     return True
 
 
