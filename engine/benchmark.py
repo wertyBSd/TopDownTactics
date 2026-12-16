@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 
 from . import config, economy
 from .loader import TeamSpec
+from .map import COLS, ROWS, TILE
 from .match import Match
 from .scenarios import Scenario
 
@@ -103,6 +104,11 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                     "spending": spending,
                     "decisions": decisions,
                     "grenades_thrown": grenades_thrown,
+                    "heatmaps": {
+                        team.name: [[c, r, count] for (c, r), count
+                                    in sorted(match.position_heatmaps[team.index].items())]
+                        for team in match.teams
+                    },
                 })
             finally:
                 match.close()
@@ -143,6 +149,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         grenades_thrown = 0
         planted_rounds = planted_round_wins = 0
         first_contacts = []
+        visited_zone_match_total = position_samples = 0
         for index, entry in enumerate(matches):
             result = entry["result"]
             for round_result in result.get("round_history", []):
@@ -170,6 +177,9 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             decision_calls += entry["decisions"][team.name]["calls"]
             decision_duration_ms += entry["decisions"][team.name]["duration_ms"]
             grenades_thrown += entry["grenades_thrown"][team.name]
+            heatmap = entry["heatmaps"][team.name]
+            visited_zone_match_total += len(heatmap)
+            position_samples += sum(cell[2] for cell in heatmap)
         clean_wins_by_seed = [
             sum(entry["result"]["winner"] == team.name for entry in pair)
             for pair in clean_pairs
@@ -194,6 +204,9 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             "rounds_with_contact": len(first_contacts),
             "first_contact_mean_seconds": (statistics.mean(first_contacts)
                                            if first_contacts else None),
+            "visited_zone_match_total": visited_zone_match_total,
+            "map_coverage_fraction_mean": visited_zone_match_total / (len(matches) * COLS * ROWS),
+            "position_samples": position_samples,
             "decision_calls": decision_calls,
             "decision_duration_ms": decision_duration_ms,
             "decision_mean_ms": (decision_duration_ms / decision_calls
@@ -214,6 +227,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             {"attack": team_size, "defense": team_size}
         ),
         "elo_initial": ELO_INITIAL, "elo_k": ELO_K, "elo_matches": rated_matches,
+        "heatmap": {"tile_size": TILE, "columns": COLS, "rows": ROWS,
+                    "sample_seconds": config.TICK_DT},
         "honest_info": honest_info,
         "mode": mode,
         "site_policy": site_policy,

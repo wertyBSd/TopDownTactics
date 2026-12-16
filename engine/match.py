@@ -178,6 +178,7 @@ class Match:
         self.killfeed: List[dict] = []
         self.buy_log: List[dict] = []
         self.grenades_thrown = [0 for _ in self.teams]
+        self.position_heatmaps: List[Dict[Tuple[int, int], int]] = [{}, {}]
         self.sound_seq = 0
         self.radio_seq = 0
 
@@ -564,6 +565,11 @@ class Match:
             if self.finished:
                 return
             combat.update_grenades(self, dt)
+            for player in self.players:
+                if player.alive:
+                    cell = (int(player.x // self.map.tile_size), int(player.y // self.map.tile_size))
+                    heatmap = self.position_heatmaps[player.team_index]
+                    heatmap[cell] = heatmap.get(cell, 0) + 1
             if self.mode == "hostage":
                 self._update_hostage()
             elif self.mode == "bomb":

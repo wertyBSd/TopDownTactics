@@ -58,6 +58,7 @@ class BenchmarkTests(unittest.TestCase):
                 ]
                 self.buy_log = [{"team": first.name, "item": " ARMOR ", "ok": True}]
                 self.grenades_thrown = [4, 2]
+                self.position_heatmaps = [{}, {}]
                 created.append(self)
 
             def run_to_end(self):
@@ -126,6 +127,7 @@ class BenchmarkTests(unittest.TestCase):
                 ]
                 self.buy_log = []
                 self.grenades_thrown = [0, 0]
+                self.position_heatmaps = [{}, {}]
 
             def run_to_end(self):
                 failed = self.seed == 2 and self.first.name == "alpha"
@@ -238,10 +240,20 @@ class BenchmarkTests(unittest.TestCase):
                 contacts = entry["result"]["round_history"][0]["first_contacts"]
                 for value in contacts.values():
                     self.assertAlmostEqual(value, config.TICK_DT)
+                first, second = entry["result"]["teams"]
+                self.assertEqual(entry["heatmaps"][first][0][:2], [31, 4])
+                self.assertEqual(entry["heatmaps"][second][0][:2], [32, 4])
+                self.assertGreater(entry["heatmaps"][first][0][2], 0)
             for team in ("alpha", "beta"):
                 self.assertEqual(report["summary"][team]["rounds_with_contact"], 2)
                 self.assertAlmostEqual(report["summary"][team]["first_contact_mean_seconds"],
                                        config.TICK_DT)
+                self.assertEqual(report["summary"][team]["visited_zone_match_total"], 2)
+                self.assertAlmostEqual(report["summary"][team]["map_coverage_fraction_mean"],
+                                       1 / 960)
+                self.assertEqual(report["summary"][team]["position_samples"],
+                                 sum(entry["heatmaps"][team][0][2]
+                                     for entry in report["matches"]))
 
     def test_builtin_suite_rejects_incompatible_cli_modes(self):
         with patch.object(main, "discover_bots", return_value=[
