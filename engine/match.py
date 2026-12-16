@@ -236,7 +236,7 @@ class Match:
         self._defusing_this_tick = False
         if self.trace is not None:
             self.trace.write(
-                "header", format_version=1, world_snapshots=2, seed=self.seed,
+                "header", format_version=1, world_snapshots=3, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -450,6 +450,7 @@ class Match:
                 if player.side != config.DEFENSE:
                     player.has_defuse_kit = False
                 player.spawn_at(spawn, angle_to(spawn, (self.map.width / 2, self.map.height / 2)))
+                player.level = self.map.level_at(*spawn)
                 if self.loadouts is not None:
                     loadout = self.loadouts[0 if player.side == config.ATTACK else 1]
                     player.set_weapon(loadout.weapon)
@@ -774,6 +775,21 @@ class Match:
         if not isinstance(action, dict) or not player.alive:
             return
 
+        if "climb" in action:
+            if self._climb_ladder(player, action["climb"]):
+                if self.stuck_tracker is not None:
+                    self.stuck_tracker.finish(player.pid)
+                player.last_action = {}
+                player.moving = True
+                player.plant_progress = 0.0
+                player.is_planting = False
+                if player.is_defusing:
+                    self.bomb.defuse_progress = 0.0
+                    player.defuse_progress = 0.0
+                    player.is_defusing = False
+                return
+            get_log().write(player.team, "climb", "лестница недоступна или переход невозможен")
+
         for key in ("open_door", "close_door", "breach"):
             if key in action and not self._act_on_door(player, action[key], key):
                 get_log().write(player.team, key, "дверь недоступна или действие невозможно")
@@ -899,6 +915,26 @@ class Match:
     # ------------------------------------------------------------------
     # Бомба
     # ------------------------------------------------------------------
+    def _climb_ladder(self, player: Player, ladder_id) -> bool:
+        if not isinstance(ladder_id, str):
+            return False
+        ladder = next((item for item in self.map.ladders if item.id == ladder_id), None)
+        if ladder is None or player.level not in (0, 1):
+            return False
+        start = ladder.lower if player.level == 0 else ladder.upper
+        end = ladder.upper if player.level == 0 else ladder.lower
+        tile = self.map.tile_size
+        start_pos = ((start[0] + 0.5) * tile, (start[1] + 0.5) * tile)
+        end_pos = ((end[0] + 0.5) * tile, (end[1] + 0.5) * tile)
+        next_level = 1 - player.level
+        if (v_dist(player.pos, start_pos) > config.LADDER_INTERACT_RADIUS or
+                not self.map.walkable_circle(*end_pos, config.PLAYER_RADIUS, next_level)):
+            return False
+        player.x, player.y = end_pos
+        player.level = next_level
+        self.add_sound(*end_pos, "step", player.team, player.pid)
+        return True
+
     def _pickup_hostage(self, player: Player) -> bool:
         hostage = self.hostage
         if (self.mode != "hostage" or hostage is None or hostage.rescued or

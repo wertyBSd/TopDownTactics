@@ -63,6 +63,7 @@ class Player:
     has_defuse_kit: bool = False
     intel_contacts: Dict[int, Tuple[float, float, float, str, float]] = field(default_factory=dict)
     known_smokes: Set[Tuple[float, float, float, float]] = field(default_factory=set)
+    level: int = 0
 
     # ------------------------------------------------------------------
     @property

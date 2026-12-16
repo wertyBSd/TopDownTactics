@@ -45,6 +45,16 @@ class TraceTests(unittest.TestCase):
                     if entry["type"] == "world":
                         entry["state"].pop("levels")
                         entry["state"].pop("ladders")
+                        for player in entry["state"]["players"]:
+                            player.pop("level")
+                path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
+                entries = [json.loads(line) for line in original.splitlines()]
+                entries[0]["world_snapshots"] = 2
+                for entry in entries:
+                    if entry["type"] == "world":
+                        for player in entry["state"]["players"]:
+                            player.pop("level")
                 path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
                 entries = [json.loads(line) for line in original.splitlines()]
@@ -184,6 +194,39 @@ class TraceTests(unittest.TestCase):
                     trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
                 finally:
                     match.close()
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
+
+    def test_trace_replays_ladder_transition(self):
+        class ClimbingBot(IdleBot):
+            def __init__(self):
+                self.climbed = False
+
+            def update(self, state):
+                if not self.climbed:
+                    self.climbed = True
+                    return {"climb": "stairs"}
+                return {}
+
+        levels = [[0] * 40 for _ in range(24)]
+        levels[3][8] = 1
+        game_map = GameMap(levels=levels, ladders=[Ladder("stairs", (7, 3), (8, 3))],
+                           attack_spawns=[(240, 112)], defense_spawns=[(57.6, 611.2)])
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2, WINS_TO_WIN=1):
+            path = Path(directory) / "trace.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                trace = TraceWriter(stream)
+                match = Match(make_spec("alpha", ClimbingBot), make_spec("beta"), team_size=1,
+                              seed=12, game_map=game_map, trace=trace)
+                try:
+                    result = match.run_to_end()
+                    trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+                finally:
+                    match.close()
+            entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            self.assertTrue(any(event["type"] == "world" and
+                                any(player["level"] == 1 for player in event["state"]["players"])
+                                for event in entries))
             self.assertEqual(verify_replay(path)["score"], list(result.score))
 
 

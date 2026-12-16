@@ -137,7 +137,7 @@ def verify_replay(path: Path) -> dict:
                 or header["format_version"] != 1:
             raise ReplayError("ожидался заголовок JSONL версии 1")
         world_version = header.get("world_snapshots")
-        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2)):
+        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3)):
             raise ReplayError("неизвестная версия снимков мира")
         try:
             map_data = header["map"]

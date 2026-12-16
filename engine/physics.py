@@ -19,6 +19,7 @@ def move_circle(
     dy: float,
     radius: float = config.PLAYER_RADIUS,
     fires: Sequence[FireZone] = (),
+    level: Optional[int] = None,
 ) -> Tuple[float, float]:
     """Двигает круг с раздельным разрешением коллизий по осям.
 
@@ -31,11 +32,11 @@ def move_circle(
     sy = dy / steps
     for _ in range(steps):
         nx = x + sx
-        if (game_map.walkable_circle(nx, y, radius) and
+        if (game_map.walkable_circle(nx, y, radius, level) and
                 _fire_path_clear(game_map, (x, y), (nx, y), radius, fires)):
             x = nx
         ny = y + sy
-        if (game_map.walkable_circle(x, ny, radius) and
+        if (game_map.walkable_circle(x, ny, radius, level) and
                 _fire_path_clear(game_map, (x, y), (x, ny), radius, fires)):
             y = ny
     return x, y
@@ -64,7 +65,7 @@ def separate_teammates(players: Sequence[Player], game_map: GameMap, dt: float,
     moved = set()
     for index, first in enumerate(alive):
         for second in alive[index + 1:]:
-            if first.team_index != second.team_index:
+            if first.team_index != second.team_index or first.level != second.level:
                 continue
             dx, dy = second.x - first.x, second.y - first.y
             distance = math.hypot(dx, dy)
@@ -78,7 +79,8 @@ def separate_teammates(players: Sequence[Player], game_map: GameMap, dt: float,
                     continue
                 old = player.pos
                 x, y = move_circle(game_map, *old, sign * direction[0] * step,
-                                   sign * direction[1] * step, config.PLAYER_RADIUS, fires)
+                                   sign * direction[1] * step, config.PLAYER_RADIUS, fires,
+                                   player.level)
                 if v_dist((x, y), other.pos) > v_dist(old, other.pos) + 1e-9:
                     player.x, player.y = x, y
                     budget[player.pid] -= v_dist(old, player.pos)
@@ -140,7 +142,7 @@ def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float,
     old = (player.x, player.y)
     intended = math.hypot(dx, dy)
     player.x, player.y = move_circle(game_map, player.x, player.y, dx, dy,
-                                     config.PLAYER_RADIUS, fires)
+                                     config.PLAYER_RADIUS, fires, player.level)
     progressed = math.hypot(player.x - old[0], player.y - old[1])
 
     if intended > 1e-6 and progressed < intended * 0.15:
@@ -153,7 +155,7 @@ def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float,
             nx, ny = move_circle(
                 game_map, old[0], old[1],
                 math.cos(angle) * intended, math.sin(angle) * intended,
-                config.PLAYER_RADIUS, fires,
+                config.PLAYER_RADIUS, fires, player.level,
             )
             progress = math.hypot(nx - old[0], ny - old[1])
             if progress > best_progress + 1e-6:

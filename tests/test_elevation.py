@@ -1,0 +1,87 @@
+import unittest
+
+from engine import config, physics
+from engine.map import Door, GameMap, Ladder
+from engine.match import Match
+from tests.helpers import make_spec, put
+
+
+def elevation_map(with_door=False):
+    levels = [[0] * 40 for _ in range(24)]
+    for row in (3, 4):
+        for column in (8, 9):
+            levels[row][column] = 1
+    doors = [Door("landing", 8, 3)] if with_door else []
+    return GameMap(levels=levels, ladders=[Ladder("stairs", (7, 3), (8, 3))], doors=doors)
+
+
+class ElevationMovementTests(unittest.TestCase):
+    def setUp(self):
+        self.match = Match(make_spec("alpha"), make_spec("beta"), team_size=1, game_map=elevation_map())
+        self.addCleanup(self.match.close)
+        self.player = self.match.players[0]
+        put(self.player, 240, 112)
+
+    def test_walking_cannot_cross_height_boundary(self):
+        for _ in range(6):
+            physics.move_player(self.player, self.match.map, (1, 0), config.TICK_DT)
+        self.assertEqual(self.player.level, 0)
+        self.assertTrue(self.match.map.walkable_circle(*self.player.pos, config.PLAYER_RADIUS, 0))
+        self.assertEqual(self.match.map.level_at(*self.player.pos), 0)
+
+    def test_explicit_ladder_moves_both_directions_and_cancels_plant(self):
+        self.player.is_planting = True
+        self.player.plant_progress = 1.0
+        self.player.last_action = {"move": (1, 0), "plant": True}
+        self.match._apply_action(self.player, {"climb": "stairs"}, config.TICK_DT)
+        self.assertEqual((self.player.pos, self.player.level), ((272.0, 112.0), 1))
+        self.assertFalse(self.player.is_planting)
+        self.assertEqual(self.player.plant_progress, 0)
+        self.assertEqual(self.player.last_action, {})
+        self.match._apply_action(self.player, {"climb": "stairs"}, config.TICK_DT)
+        self.assertEqual((self.player.pos, self.player.level), ((240.0, 112.0), 0))
+
+    def test_climb_requires_landing_proximity_and_an_unblocked_exit(self):
+        put(self.player, 208, 112)
+        self.assertFalse(self.match._climb_ladder(self.player, "stairs"))
+        self.assertFalse(self.match._climb_ladder(self.player, "missing"))
+        game_map = elevation_map(with_door=True)
+        game_map.set_door_state(game_map.doors[0], "closed")
+        self.match.map = game_map
+        put(self.player, 240, 112)
+        self.assertFalse(self.match._climb_ladder(self.player, "stairs"))
+        self.assertEqual((self.player.pos, self.player.level), ((240.0, 112.0), 0))
+
+    def test_climb_interrupts_defuse(self):
+        self.player.is_defusing = True
+        self.player.defuse_progress = 1.0
+        self.match.bomb.defuse_progress = 1.0
+        self.match._apply_action(self.player, {"climb": "stairs"}, config.TICK_DT)
+        self.assertFalse(self.player.is_defusing)
+        self.assertEqual(self.player.defuse_progress, 0)
+        self.assertEqual(self.match.bomb.defuse_progress, 0)
+
+    def test_spawn_uses_surface_level_and_rejects_height_boundary(self):
+        game_map = elevation_map()
+        game_map.attack_spawns = [(272, 112)]
+        game_map.defense_spawns = [(57.6, 611.2)]
+        game_map._validate_spawns()
+        match = Match(make_spec("high"), make_spec("low"), team_size=1, game_map=game_map)
+        self.addCleanup(match.close)
+        high_player = next(player for player in match.players if player.side == config.ATTACK)
+        self.assertEqual(high_player.level, 1)
+        game_map.attack_spawns = [(255, 112)]
+        with self.assertRaises(ValueError):
+            game_map._validate_spawns()
+
+    def test_teammate_separation_does_not_push_across_levels(self):
+        teammate = self.match.teams[0].players[0]
+        other = self.match.teams[1].players[0]
+        other.team_index = teammate.team_index
+        put(other, 241, 112)
+        other.level = 1
+        self.assertFalse(physics.separate_teammates([teammate, other], self.match.map, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

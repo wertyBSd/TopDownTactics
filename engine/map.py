@@ -272,6 +272,7 @@ class GameMap:
                 any(len(row) != COLS or any(type(level) is not int or level not in (0, 1)
                                             for level in row) for row in self.levels)):
             raise ValueError(f"Карта высот должна содержать {ROWS} строк по {COLS} значений 0 или 1")
+        self.has_elevation = any(1 in row for row in self.levels)
         ids = set()
         cells = set()
         for item in [*self.doors, *self.covers]:
@@ -298,9 +299,9 @@ class GameMap:
                     not self.tile_walkable(lc, lr) or not self.tile_walkable(uc, ur) or
                     self.levels[lr][lc] != 0 or self.levels[ur][uc] != 1 or
                     not self.walkable_circle((lc + 0.5) * TILE, (lr + 0.5) * TILE,
-                                             config.PLAYER_RADIUS + 1) or
+                                             config.PLAYER_RADIUS + 1, 0) or
                     not self.walkable_circle((uc + 0.5) * TILE, (ur + 0.5) * TILE,
-                                             config.PLAYER_RADIUS + 1)):
+                                             config.PLAYER_RADIUS + 1, 1)):
                 raise ValueError(f"Некорректные площадки лестницы: {ladder.id}")
 
     def _refresh_doors(self) -> None:
@@ -384,7 +385,10 @@ class GameMap:
         return (0 <= c < COLS and 0 <= r < ROWS and self.tiles[r][c] == EMPTY
                 and (c, r) not in self.opaque_cells)
 
-    def walkable_circle(self, x: float, y: float, radius: float = config.PLAYER_RADIUS) -> bool:
+    def walkable_circle(self, x: float, y: float, radius: float = config.PLAYER_RADIUS,
+                        level: Optional[int] = None) -> bool:
+        if level is not None and (type(level) is not int or level not in (0, 1)):
+            raise ValueError("Неизвестный уровень высоты")
         if x < radius or y < radius or x > self.width - radius or y > self.height - radius:
             return False
         # Проверяем только тайлы вокруг круга — это в разы дешевле обхода
@@ -397,7 +401,9 @@ class GameMap:
         for r in range(r0, r1 + 1):
             for c in range(c0, c1 + 1):
                 if (0 <= c < COLS and 0 <= r < ROWS and
-                        (tiles[r][c] != EMPTY or (c, r) in self.blocked_cells)):
+                        (tiles[r][c] != EMPTY or (c, r) in self.blocked_cells or
+                         (level is not None and (self.has_elevation or level != 0) and
+                          self.levels[r][c] != level))):
                     rect = (c * TILE, r * TILE, TILE, TILE)
                     if circle_rect_overlap((x, y), radius, rect):
                         return False
@@ -412,7 +418,7 @@ class GameMap:
     def _validate_spawns(self) -> None:
         for side, points in (("attack", self.attack_spawns), ("defense", self.defense_spawns)):
             for i, (x, y) in enumerate(points):
-                if not self.walkable_circle(x, y, config.PLAYER_RADIUS + 1):
+                if not self.walkable_circle(x, y, config.PLAYER_RADIUS + 1, self.level_at(x, y)):
                     raise ValueError(f"Некорректная точка спавна {side}[{i}]: {(x, y)}")
 
     def spawns_for(self, side: str) -> List[Vec]:

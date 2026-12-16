@@ -7,11 +7,13 @@ from dataclasses import asdict
 from typing import TextIO
 
 
-def world_snapshot(match, version: int = 2) -> dict:
+def world_snapshot(match, version: int = 3) -> dict:
     """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
     players = []
     for player in match.players:
         fields = {key: value for key, value in vars(player).items() if key != "runner"}
+        if version < 3:
+            fields.pop("level")
         fields["known_smokes"] = sorted(player.known_smokes)
         runner = player.runner
         fields["runner_status"] = None if runner is None else {
