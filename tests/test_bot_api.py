@@ -261,6 +261,18 @@ class EconomyHelpersTests(unittest.TestCase):
         self.state["me"]["has_defuse_kit"] = True
         self.assertEqual(api.plan_purchase(self.state, ["defuse_kit"]), [])
 
+    def test_plan_purchase_does_not_repeat_owned_or_planned_equipment(self):
+        self.state["shop"]["helmet"] = 350
+        self.assertEqual(api.plan_purchase(self.state, ["helmet", "helmet", "he", "he"]),
+                         ["helmet", "he"])
+        self.state["me"]["has_helmet"] = True
+        self.assertEqual(api.plan_purchase(self.state, ["helmet"]), [])
+
+    def test_plan_purchase_respects_grenade_capacity(self):
+        self.state["me"]["grenades"]["other"] = 3
+        self.state["rules"] = {"grenade_limit": 4}
+        self.assertEqual(api.plan_purchase(self.state, ["he", "smoke"]), ["he"])
+
     def test_ammo_helpers(self):
         self.assertAlmostEqual(api.ammo_ratio(self.state), 0.5)
         self.assertFalse(api.needs_reload(self.state))

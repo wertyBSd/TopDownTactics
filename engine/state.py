@@ -172,7 +172,11 @@ class StateBuilder:
         match = self.match
         state = self._cache.get(player.pid) or self._new_state(player)
         state["api_version"] = 2 if match.honest_info else 1
-        state["rules"] = {"honest_info": match.honest_info, "headshots": True}
+        state["rules"] = {
+            "honest_info": match.honest_info, "headshots": True,
+            "grenade_limit": config.GRENADE_LIMIT,
+            "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,
+        }
         my_team = match.teams[player.team_index]
         enemy_team = match.teams[1 - player.team_index]
 
@@ -566,6 +570,7 @@ class StateBuilder:
             "is_planting": player.is_planting,
             "is_defusing": player.is_defusing,
             "moving": player.moving,
+            "move_speed": player.speed * (0.85 if player.reloading else 1.0),
         })
         weapon = player.weapon
         spread = current_spread(weapon, player.moving, player.blind)

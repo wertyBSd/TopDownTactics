@@ -8,6 +8,28 @@ from tests.helpers import make_match, player, put
 
 
 class PurchaseTests(unittest.TestCase):
+    def test_grenade_limit_prevents_purchase_without_spending(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        p = player(match, 0)
+        p.money = 1000
+        p.grenades = {"he": 1, "smoke": 1, "flash": 0, "other": 2}
+        self.assertFalse(economy.purchase(p, "flash")[0])
+        self.assertEqual(p.money, 1000)
+        self.assertEqual(p.grenades["flash"], 0)
+
+    def test_grenades_reduce_speed_and_throw_restores_it(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        p = player(match, 0)
+        empty_speed = p.speed
+        p.grenades["he"] = 1
+        self.assertAlmostEqual(p.speed, empty_speed * (1 - config.GRENADE_SPEED_PENALTY))
+        p.reloading = True
+        self.assertAlmostEqual(match.state_builder.build(p)["me"]["move_speed"], p.speed * 0.85)
+        self.assertTrue(combat.throw_grenade(match, p, "he"))
+        self.assertAlmostEqual(p.speed, empty_speed)
+
     def test_helmet_is_separate_from_armor_and_persists_until_death(self):
         match = make_match()
         self.addCleanup(match.close)

@@ -75,7 +75,8 @@ class Player:
 
     @property
     def speed(self) -> float:
-        return config.BASE_SPEED * self.weapon.move_mult
+        weight_mult = 1.0 - config.GRENADE_SPEED_PENALTY * sum(self.grenades.values())
+        return config.BASE_SPEED * self.weapon.move_mult * weight_mult
 
     # ------------------------------------------------------------------
     def set_weapon(self, key: str) -> None:

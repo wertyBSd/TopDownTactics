@@ -74,6 +74,8 @@ def purchase(player: Player, item: str) -> Tuple[bool, str]:
     if key in GRENADES:
         if player.grenades.get(key, 0) >= 1:
             return False, f"уже есть {item_label(key)}"
+        if sum(player.grenades.values()) >= config.GRENADE_LIMIT:
+            return False, "достигнут лимит гранат"
         player.money -= price
         player.grenades[key] = player.grenades.get(key, 0) + 1
         return True, ""

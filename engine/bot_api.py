@@ -600,25 +600,34 @@ def plan_buy(state: dict, items: Sequence[str]) -> List[str]:
 
 
 def plan_purchase(state: dict, items: Sequence[str]) -> List[str]:
-    """Как ``plan_buy``, но учитывает уже надетую броню и гранаты."""
+    """Как ``plan_buy``, но учитывает экипировку и лимит гранат."""
     me_info = state["me"]
     money = me_info["money"]
     prices = state.get("shop", {})
+    grenades = me_info["grenades"]
+    grenade_types = {"he", "smoke", "flash"} | set(grenades)
+    grenade_count = sum(grenades.values())
+    grenade_limit = state.get("rules", {}).get("grenade_limit", 4)
     plan: List[str] = []
     for item in items:
-        if item == "armor" and me_info["armor"] >= 100:
+        if item == "armor" and (me_info["armor"] >= 100 or item in plan):
+            continue
+        if item == "helmet" and (me_info.get("has_helmet", False) or item in plan):
             continue
         if item == "defuse_kit" and (
                 me_info.get("side") != "defense" or me_info.get("has_defuse_kit", False)
                 or item in plan):
             continue
-        if item in ("he", "smoke", "flash") and me_info["grenades"].get(item, 0) >= 1:
+        if item in grenade_types and (
+                grenades.get(item, 0) >= 1 or item in plan or grenade_count >= grenade_limit):
             continue
         price = prices.get(item)
         if price is None or price > money:
             continue
         plan.append(item)
         money -= price
+        if item in grenade_types:
+            grenade_count += 1
     return plan
 
 
