@@ -8,11 +8,32 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from engine.benchmark import run_benchmark
+from engine import config
+from engine.map import GameMap
+from engine.scenarios import load_scenarios
 from tests.helpers import make_spec
 import main
 
 
 class BenchmarkTests(unittest.TestCase):
+    @staticmethod
+    def scenario_data():
+        game_map = GameMap()
+        return {
+            "name": "custom",
+            "tiles": game_map.tiles,
+            "attack_spawns": [[x + 1, y] for x, y in game_map.attack_spawns],
+            "defense_spawns": [list(point) for point in game_map.defense_spawns],
+            "sites": [{"name": site.name, "pos": [site.x, site.y], "radius": site.radius}
+                      for site in game_map.sites],
+        }
+
+    def load_set(self, directory, entries):
+        path = Path(directory) / "scenarios.json"
+        path.write_text(json.dumps({"format_version": 1, "scenarios": entries}),
+                        encoding="utf-8")
+        return load_scenarios(path)
+
     def test_seed_schedule_sides_and_summary(self):
         created = []
 
@@ -91,6 +112,88 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 1, 1)
             match.return_value.close.assert_called_once_with()
+
+    def test_external_scenario_reaches_real_match_and_uses_fresh_maps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scenario = self.load_set(directory, [self.scenario_data()])[0]
+            maps = []
+            positions = []
+            initial_tiles = []
+
+            def finish(match):
+                maps.append(match.map)
+                positions.append([team.players[0].pos for team in match.teams])
+                initial_tiles.append(match.map.tiles[1][1])
+                match.map.tiles[1][1] = 2
+                return SimpleNamespace(to_dict=lambda: {
+                    "teams": [team.name for team in match.teams], "score": [0, 0],
+                    "winner": None, "draw": True,
+                })
+
+            with patch("engine.match.Match.run_to_end", finish):
+                report = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 4, 1,
+                                       scenario=scenario)
+            self.assertEqual(report["scenario"], "custom")
+            self.assertEqual(report["scenario_sha256"], scenario.digest)
+            self.assertIsNot(maps[0], maps[1])
+            self.assertEqual(positions[0][0], scenario.attack_spawns[0])
+            self.assertEqual(positions[1][1], scenario.defense_spawns[0])
+            self.assertEqual(initial_tiles, [scenario.tiles[1][1]] * 2)
+            self.assertEqual(scenario.tiles[1][1], self.scenario_data()["tiles"][1][1])
+
+    def test_invalid_scenarios_are_rejected_before_benchmark(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            raw["tiles"][0] = [0]
+            with self.assertRaisesRegex(ValueError, "тайлов"):
+                self.load_set(directory, [raw])
+            raw = self.scenario_data()
+            raw["attack_spawns"][0] = [0, 0]
+            with self.assertRaisesRegex(ValueError, "спавна"):
+                self.load_set(directory, [raw])
+            raw = self.scenario_data()
+            with self.assertRaisesRegex(ValueError, "уникальными"):
+                self.load_set(directory, [raw, raw])
+            scenario = self.load_set(directory, [raw])[0]
+            with self.assertRaisesRegex(ValueError, "недостаточно"):
+                scenario.create_map(100)
+
+    def test_external_scenario_replays_real_headless_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scenario = self.load_set(directory, [self.scenario_data()])[0]
+            with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
+                                ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+                first = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 7, 1,
+                                      scenario=scenario)
+                second = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 7, 1,
+                                       scenario=scenario)
+        self.assertEqual(first["matches"], second["matches"])
+        self.assertEqual(len(first["matches"]), 2)
+        self.assertTrue(all(not entry["result"]["forfeits"] for entry in first["matches"]))
+
+    def test_cli_runs_each_external_scenario_and_reports_invalid_file(self):
+        specs = [make_spec("alpha"), make_spec("beta")]
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            self.load_set(directory, [raw])
+            path = str(Path(directory) / "scenarios.json")
+
+            def report(*args, scenario, **kwargs):
+                return {"scenario": scenario.name, "summary": {"alpha": {"wins": 1}}}
+
+            with patch.object(main, "discover_bots", return_value=specs), \
+                 patch.object(main, "run_benchmark", side_effect=report) as run, \
+                 patch.object(main.config, "REPORTS_DIR", Path(directory)), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main.main(["--bench", "alpha", "beta",
+                                            "--bench-scenarios", path]), 0)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(main.main(["--bench", "alpha", "beta",
+                                            "--bench-scenarios", path + ".missing"]), 2)
+                self.assertEqual(main.main(["--bench-scenarios", path]), 2)
+            saved = json.loads(next(Path(directory).glob("bench_*.json")).read_text(encoding="utf-8"))
+            self.assertEqual(saved["scenarios"][0]["scenario"], "custom")
 
 
 if __name__ == "__main__":

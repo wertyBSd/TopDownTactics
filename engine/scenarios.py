@@ -1,0 +1,106 @@
+"""Загрузка внешних карт и стартовых позиций для бенчмарка."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .map import COLS, ROWS, TILE, GameMap, Site
+
+
+def _number(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label}: ожидалось число")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{label}: число должно быть конечным")
+    return result
+
+
+def _point(value: Any, label: str) -> tuple[float, float]:
+    if not isinstance(value, list) or len(value) != 2:
+        raise ValueError(f"{label}: ожидалась пара координат")
+    x, y = (_number(value[0], label), _number(value[1], label))
+    if not (0 <= x < COLS * TILE and 0 <= y < ROWS * TILE):
+        raise ValueError(f"{label}: координаты вне карты")
+    return x, y
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    tiles: tuple[tuple[int, ...], ...]
+    attack_spawns: tuple[tuple[float, float], ...]
+    defense_spawns: tuple[tuple[float, float], ...]
+    sites: tuple[Site, ...]
+    digest: str
+
+    def create_map(self, team_size: int) -> GameMap:
+        if min(len(self.attack_spawns), len(self.defense_spawns)) < team_size:
+            raise ValueError(f"{self.name}: недостаточно точек спавна для состава {team_size}")
+        return GameMap(
+            tiles=[list(row) for row in self.tiles],
+            sites=list(self.sites),
+            attack_spawns=list(self.attack_spawns),
+            defense_spawns=list(self.defense_spawns),
+        )
+
+
+def _parse_scenario(raw: Any) -> Scenario:
+    if not isinstance(raw, dict):
+        raise ValueError("сценарий должен быть объектом")
+    name = raw.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("у сценария должно быть непустое имя")
+    tiles = raw.get("tiles")
+    if not isinstance(tiles, list) or len(tiles) != ROWS:
+        raise ValueError(f"{name}: карта должна содержать {ROWS} строк")
+    for row in tiles:
+        if (not isinstance(row, list) or len(row) != COLS or
+                any(type(tile) is not int or tile not in (0, 1, 2) for tile in row)):
+            raise ValueError(f"{name}: каждая строка карты должна содержать {COLS} тайлов 0, 1 или 2")
+    spawns = []
+    for key in ("attack_spawns", "defense_spawns"):
+        points = raw.get(key)
+        if not isinstance(points, list) or not points:
+            raise ValueError(f"{name}: {key} должен быть непустым списком")
+        spawns.append(tuple(_point(point, f"{name}: {key}") for point in points))
+    raw_sites = raw.get("sites")
+    if not isinstance(raw_sites, list) or len(raw_sites) != 2:
+        raise ValueError(f"{name}: нужны две точки A и B")
+    sites = []
+    for item in raw_sites:
+        if not isinstance(item, dict) or item.get("name") not in ("A", "B"):
+            raise ValueError(f"{name}: некорректная точка")
+        x, y = _point(item.get("pos"), f"{name}: точка {item['name']}")
+        radius = _number(item.get("radius"), f"{name}: радиус точки {item['name']}")
+        if radius <= 0:
+            raise ValueError(f"{name}: радиус точки должен быть положительным")
+        sites.append(Site(item["name"], x, y, radius))
+    if {site.name for site in sites} != {"A", "B"}:
+        raise ValueError(f"{name}: нужны разные точки A и B")
+    digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"),
+                                      ensure_ascii=False).encode("utf-8")).hexdigest()
+    scenario = Scenario(name, tuple(tuple(row) for row in tiles),
+                        spawns[0], spawns[1], tuple(sites), digest)
+    scenario.create_map(1)
+    return scenario
+
+
+def load_scenarios(path: Path) -> list[Scenario]:
+    """Читает и проверяет набор сценариев до начала вычисления матчей."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(data, dict) or data.get("format_version") != 1 or
+            type(data.get("format_version")) is not int):
+        raise ValueError("ожидался набор сценариев format_version=1")
+    entries = data.get("scenarios")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("scenarios должен быть непустым списком")
+    scenarios = [_parse_scenario(entry) for entry in entries]
+    if len({scenario.name for scenario in scenarios}) != len(scenarios):
+        raise ValueError("имена сценариев должны быть уникальными")
+    return scenarios

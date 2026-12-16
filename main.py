@@ -21,6 +21,7 @@ from engine.benchmark import run_benchmark
 from engine.loader import TeamSpec, discover_bots
 from engine.match import Match, MatchResult
 from engine.round import REASON_LABELS
+from engine.scenarios import load_scenarios
 from engine.tournament import Tournament
 
 
@@ -157,9 +158,24 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
     if team_a.name == team_b.name or args.bench_seeds < 1:
         print("Нужны разные команды и положительное количество seed.", file=sys.stderr)
         return 2
-    result = run_benchmark(team_a, team_b, args.size,
-                           args.seed if args.seed is not None else 1,
-                           args.bench_seeds, honest_info=not args.legacy_info)
+    seed = args.seed if args.seed is not None else 1
+    if args.bench_scenarios:
+        try:
+            scenarios = load_scenarios(Path(args.bench_scenarios))
+            for scenario in scenarios:
+                scenario.create_map(args.size)
+        except (OSError, ValueError) as exc:
+            print(f"Ошибка набора сценариев: {exc}", file=sys.stderr)
+            return 2
+        results = [run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
+                                 honest_info=not args.legacy_info, scenario=scenario)
+                   for scenario in scenarios]
+        result = {"format_version": 1, "scenarios": results}
+        summary = {item["scenario"]: item["summary"] for item in results}
+    else:
+        result = run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
+                               honest_info=not args.legacy_info)
+        summary = result["summary"]
     config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     suffix = 0
@@ -171,7 +187,7 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
             break
         except FileExistsError:
             suffix += 1
-    print(json.dumps(result["summary"], ensure_ascii=False, indent=2))
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
     print(f"Отчёт: {path}")
     return 0
 
@@ -203,6 +219,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="сравнить команды на нескольких seed с обеих сторон")
     parser.add_argument("--bench-seeds", type=int, default=20, metavar="N",
                         help="количество seed для бенчмарка (по умолчанию 20)")
+    parser.add_argument("--bench-scenarios", metavar="PATH",
+                        help="внешний JSON-набор карт для бенчмарка")
     parser.add_argument("--teams", metavar="A,B,C",
                         help="состав турнира через запятую (по умолчанию все боты)")
     parser.add_argument("--size", type=int, default=config.DEFAULT_TEAM_SIZE,
@@ -218,6 +236,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     if args.bench and (args.list_bots or args.match or args.tournament):
         print("--bench нельзя совмещать с другими режимами.", file=sys.stderr)
+        return 2
+    if args.bench_scenarios and not args.bench:
+        print("--bench-scenarios требует --bench.", file=sys.stderr)
         return 2
     specs = discover_bots()
 

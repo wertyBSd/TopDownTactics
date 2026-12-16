@@ -86,10 +86,11 @@ class Match:
         seed: Optional[int] = None,
         bot_timeout: float = config.BOT_CALL_TIMEOUT,
         honest_info: bool = True,
+        game_map: Optional[GameMap] = None,
     ):
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
-        self.map = GameMap()
+        self.map = game_map if game_map is not None else GameMap()
         self.team_size = int(team_size)
         self.bot_timeout = bot_timeout
         # Честная информация: звук — направление, зрение не шарится

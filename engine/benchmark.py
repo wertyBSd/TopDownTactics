@@ -9,6 +9,7 @@ from typing import Dict, List, Optional
 from . import economy
 from .loader import TeamSpec
 from .match import Match
+from .scenarios import Scenario
 
 
 def _paired_win_interval(wins_by_seed: List[int]) -> Optional[list[float]]:
@@ -25,7 +26,8 @@ def _paired_win_interval(wins_by_seed: List[int]) -> Optional[list[float]]:
 
 
 def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
-                  seed: int, seed_count: int, honest_info: bool = True) -> dict:
+                  seed: int, seed_count: int, honest_info: bool = True,
+                  scenario: Optional[Scenario] = None) -> dict:
     """Запускает каждый seed дважды с перестановкой команд."""
     if seed_count < 1:
         raise ValueError("количество seed должно быть положительным")
@@ -35,8 +37,9 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
     matches: List[dict] = []
     for current_seed in range(seed, seed + seed_count):
         for first, second in ((team_a, team_b), (team_b, team_a)):
+            map_args = {"game_map": scenario.create_map(team_size)} if scenario else {}
             match = Match(first, second, team_size=team_size, seed=current_seed,
-                          honest_info=honest_info)
+                          honest_info=honest_info, **map_args)
             try:
                 result = match.run_to_end()
                 errors = {
@@ -96,7 +99,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         }
     return {
         "format_version": 1,
-        "scenario": "standard_match",
+        "scenario": scenario.name if scenario else "standard_match",
+        "scenario_sha256": scenario.digest if scenario else None,
         "seed_start": seed, "seed_count": seed_count, "team_size": team_size,
         "honest_info": honest_info,
         "summary": summary, "matches": matches,

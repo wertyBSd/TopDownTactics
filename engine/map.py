@@ -174,23 +174,20 @@ def merge_tiles(grid: List[List[int]], tile_type: int) -> List[Wall]:
 class GameMap:
     tiles: List[List[int]] = field(default_factory=build_tiles)
     walls: List[Wall] = field(init=False)
-    sites: List[Site] = field(init=False)
-    attack_spawns: List[Vec] = field(init=False)
-    defense_spawns: List[Vec] = field(init=False)
+    sites: List[Site] = field(default_factory=lambda: [
+        Site("A", 6.5 * TILE, 5.5 * TILE, config.BOMB_PLANT_RADIUS),
+        Site("B", 31.5 * TILE, 19.5 * TILE, config.BOMB_PLANT_RADIUS),
+    ])
+    attack_spawns: List[Vec] = field(default_factory=lambda: [
+        (31.6 * TILE + i * 42.0, 3.6 * TILE) for i in range(config.MAX_TEAM_SIZE + 1)
+    ])
+    defense_spawns: List[Vec] = field(default_factory=lambda: [
+        (1.8 * TILE + i * 42.0, 19.1 * TILE) for i in range(config.MAX_TEAM_SIZE + 1)
+    ])
 
     def __post_init__(self) -> None:
         self.walls = merge_tiles(self.tiles, SOLID) + merge_tiles(self.tiles, PENETRABLE)
         self.wall_rects: List[Tuple[float, float, float, float]] = [w.rect for w in self.walls]
-        self.sites = [
-            Site("A", 6.5 * TILE, 5.5 * TILE, config.BOMB_PLANT_RADIUS),
-            Site("B", 31.5 * TILE, 19.5 * TILE, config.BOMB_PLANT_RADIUS),
-        ]
-        self.attack_spawns = [
-            (31.6 * TILE + i * 42.0, 3.6 * TILE) for i in range(config.MAX_TEAM_SIZE + 1)
-        ]
-        self.defense_spawns = [
-            (1.8 * TILE + i * 42.0, 19.1 * TILE) for i in range(config.MAX_TEAM_SIZE + 1)
-        ]
         self._validate_spawns()
 
     # ------------------------------------------------------------------
