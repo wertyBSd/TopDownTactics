@@ -183,6 +183,7 @@ class DroppedWeapon:
     weapon_key: str
     ammo: int
     reserve: int
+    level: int = 0
 
     @property
     def pos(self) -> Tuple[float, float]:

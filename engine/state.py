@@ -799,7 +799,8 @@ class StateBuilder:
         state["time_total"] = now
         state["ground_weapons"] = [
             {"id": item.id, "pos": item.pos, "weapon": item.weapon_key,
-             "ammo": item.ammo, "reserve": item.reserve}
+             "ammo": item.ammo, "reserve": item.reserve,
+             **({"level": item.level} if not getattr(match, "_legacy_interactions", False) else {})}
             for item in match.dropped_weapons
             if not match.honest_info or self._player_visibility(player, item)[0]
         ]

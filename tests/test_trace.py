@@ -27,9 +27,13 @@ def legacy_observations(entries):
             state["me"].pop("level", None)
             for player in state["enemies"] + state["teammates"]:
                 player.pop("level", None)
+            for item in state["ground_weapons"]:
+                item.pop("level", None)
         if entry["type"] == "world":
             for signature in entry["state"]["door_signatures"].values():
                 del signature[2:]
+            for item in entry["state"]["dropped_weapons"]:
+                item.pop("level", None)
 
 
 class TraceTests(unittest.TestCase):
@@ -274,6 +278,36 @@ class TraceTests(unittest.TestCase):
             legacy_observations(entries)
             entries[0]["map"].pop("attack_spawn_levels")
             entries[0]["map"].pop("defense_spawn_levels")
+            path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
+
+    def test_trace_replays_legacy_dropped_weapon(self):
+        class DroppingBot(IdleBot):
+            def update(self, state):
+                return {"drop": True}
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.1, WINS_TO_WIN=1):
+            path = Path(directory) / "trace.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                trace = TraceWriter(stream)
+                match = Match(make_spec("alpha", DroppingBot), make_spec("beta"), team_size=1,
+                              seed=12, trace=trace)
+                match._legacy_interactions = True
+                try:
+                    result = match.run_to_end()
+                    trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+                finally:
+                    match.close()
+            entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            entries[0]["world_snapshots"] = 5
+            found = False
+            for entry in entries:
+                if entry["type"] == "world":
+                    for item in entry["state"]["dropped_weapons"]:
+                        found = True
+                        item.pop("level")
+            self.assertTrue(found)
             path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
             self.assertEqual(verify_replay(path)["score"], list(result.score))
 

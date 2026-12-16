@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import TextIO
 
 
-def world_snapshot(match, version: int = 5) -> dict:
+def world_snapshot(match, version: int = 6) -> dict:
     """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
     players = []
     for player in match.players:
@@ -55,6 +55,9 @@ def world_snapshot(match, version: int = 5) -> dict:
     if version >= 2:
         snapshot["levels"] = match.map.levels
         snapshot["ladders"] = [asdict(ladder) for ladder in match.map.ladders]
+    if version < 6:
+        for item in snapshot["dropped_weapons"]:
+            item.pop("level")
     return snapshot
 
 

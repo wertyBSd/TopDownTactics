@@ -1,6 +1,6 @@
 import unittest
 
-from engine import bot_api, config, physics
+from engine import bot_api, combat, config, physics
 from engine.entities import FireZone
 from engine.map import Door, GameMap, Ladder
 from engine.match import Match
@@ -135,6 +135,48 @@ class ElevationMovementTests(unittest.TestCase):
         state["nav_ground"][3][8] = 0
         state["map_revision"] += 1
         self.assertIsNone(navigator.action(state, (272, 112), 1))
+
+    def test_melee_cannot_hit_enemy_on_another_floor(self):
+        enemy = self.match.teams[1].players[0]
+        put(self.player, 272, 112)
+        put(enemy, 272, 112)
+        self.player.level = 1
+        before = enemy.hp
+        state = self.match.state_builder.build(self.player)
+        self.assertFalse(bot_api.in_knife_range(state))
+        state["enemies"].append({"pos": (278, 112), "level": 1})
+        self.assertTrue(bot_api.in_knife_range(state))
+        combat.melee_attack(self.match, self.player)
+        self.assertEqual(enemy.hp, before)
+        enemy.level = 1
+        self.player.fire_timer = 0
+        combat.melee_attack(self.match, self.player)
+        self.assertLess(enemy.hp, before)
+
+    def test_weapons_can_only_be_picked_up_on_same_floor(self):
+        put(self.player, 272, 112)
+        self.player.level = 1
+        self.assertTrue(self.match.drop_weapon(self.player))
+        weapon = self.match.dropped_weapons[0]
+        self.player.level = 0
+        self.assertFalse(self.match.pickup_weapon(self.player, weapon.id))
+        observed = self.match.state_builder.build(self.player)["ground_weapons"]
+        self.assertEqual(observed[0]["level"], 1)
+        self.player.level = 1
+        self.assertTrue(self.match.pickup_weapon(self.player, weapon.id))
+
+    def test_explosion_and_fire_affect_opposite_floor(self):
+        enemy = self.match.teams[1].players[0]
+        put(self.player, 272, 112)
+        put(enemy, 272, 112)
+        self.player.level = 1
+        combat.explode_he(self.match, *self.player.pos, self.player)
+        self.assertLess(enemy.hp, config.PLAYER_HP)
+        before = enemy.hp
+        self.match.fires.append(FireZone(272, 112, 16, 10, 0,
+                                         self.player.pid, self.player.side))
+        combat.update_grenades(self.match, config.TICK_DT)
+        self.assertLess(enemy.hp, before)
 
     def test_spawn_uses_surface_level_and_rejects_height_boundary(self):
         game_map = elevation_map()

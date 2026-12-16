@@ -378,9 +378,12 @@ def in_knife_range(state: dict, target: Optional[Vec] = None) -> bool:
     """Достаёт ли бот ножом до точки/цели (по прямой, без стен)."""
     me_info = state["me"]
     if target is None:
-        enemy = closest_enemy(state)
-        if enemy is None:
+        level = me_info.get("level", 0)
+        enemies = [enemy for enemy in state.get("enemies", ())
+                   if enemy.get("level", level) == level]
+        if not enemies:
             return False
+        enemy = min(enemies, key=lambda item: dist(me_info["pos"], item["pos"]))
         target = enemy["pos"]
     distance = dist(me_info["pos"], target)
     reach = float(state.get("combat", {}).get("knife", {}).get("range", 46.0))

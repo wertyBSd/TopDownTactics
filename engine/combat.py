@@ -113,7 +113,8 @@ def melee_attack(match, player: Player) -> bool:
     best: Optional[Player] = None
     best_distance = config.KNIFE_RANGE
     for other in match.players:
-        if other is player or not other.alive or other.side == player.side:
+        if (other is player or not other.alive or other.side == player.side or
+                (other.level != player.level and not getattr(match, "_legacy_interactions", False))):
             continue
         distance = v_dist(player.pos, other.pos)
         if distance > config.KNIFE_RANGE:
