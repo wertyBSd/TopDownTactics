@@ -172,7 +172,7 @@ class Match:
                 })
             for player in team.players:
                 runner = player.runner
-                if runner is not None and (runner.total_errors or runner.timeouts):
+                if runner is not None and (runner.total_errors or runner.timeouts or runner.timed_out):
                     self.bot_failures.append({
                         "team": team.name, "player": player.name, "method": "setup",
                         "round": None, "tick": None, "time": None,
@@ -319,6 +319,13 @@ class Match:
             for player in team.players:
                 runner = player.runner
                 if runner is not None and (runner.total_errors or runner.timeouts or runner.timed_out):
+                    if not any(failure["team"] == team.name and failure["player"] == player.name
+                               for failure in self.bot_failures):
+                        self.bot_failures.append({
+                            "team": team.name, "player": player.name, "method": None,
+                            "round": self.round_no, "tick": self.tick_count, "time": self.time_total,
+                            "message": runner.last_error or "таймаут",
+                        })
                     detail = runner.last_error.splitlines()[0] if runner.last_error else "таймаут"
                     reasons.append(f"{player.name}: {detail}")
             if reasons:
@@ -334,7 +341,7 @@ class Match:
 
     def _call_bot(self, player: Player, method: str, *args, timeout=None):
         runner = player.runner
-        errors, timeouts = runner.total_errors, runner.timeouts
+        errors, timeouts, timed_out = runner.total_errors, runner.timeouts, runner.timed_out
         try:
             try:
                 return runner.call(method, *args, timeout=timeout)
@@ -349,7 +356,8 @@ class Match:
                 get_log().write(player.team, method, runner.last_error)
                 return None
         finally:
-            if runner.total_errors > errors or runner.timeouts > timeouts:
+            if (runner.total_errors > errors or runner.timeouts > timeouts or
+                    (runner.timed_out and not timed_out)):
                 self.bot_failures.append({
                     "team": player.team, "player": player.name, "method": method,
                     "round": self.round_no, "tick": self.tick_count, "time": self.time_total,

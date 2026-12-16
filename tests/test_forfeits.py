@@ -118,6 +118,18 @@ class ForfeitTests(unittest.TestCase):
             match.tick()
         self.assertEqual(set(match.result().to_dict()["forfeits"]), {"alpha", "beta"})
         self.assertIsNone(match.winner)
+        alpha_failure = next(failure for failure in match.bot_failures if failure["team"] == "alpha")
+        self.assertEqual((alpha_failure["method"], alpha_failure["message"]), ("update", "timeout"))
+
+    def test_timeout_after_call_is_reported_without_guessing_method(self):
+        match = self.match(IdleBot)
+        runner = match.teams[0].players[0].runner
+        runner.timed_out = True
+        runner.last_error = "late timeout"
+        self.assertTrue(match._finish_bot_failures())
+        self.assertEqual(len(match.bot_failures), 1)
+        self.assertIsNone(match.bot_failures[0]["method"])
+        self.assertEqual(match.bot_failures[0]["message"], "late timeout")
 
     def test_single_failure_is_a_loss_even_when_score_was_higher(self):
         match = self.match(UpdateFailure)
