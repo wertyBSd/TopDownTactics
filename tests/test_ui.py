@@ -1,10 +1,13 @@
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pygame
 
 from ui.app import App
 from ui.renderer import MAP_H, MAP_W
+from engine.loader import TeamSpec
+from tests.helpers import make_spec
 
 
 class MapInputTests(unittest.TestCase):
@@ -54,6 +57,16 @@ class MapInputTests(unittest.TestCase):
         with patch("ui.app.Tournament") as tournament:
             self.app._start_tournament()
             self.assertFalse(tournament.call_args.kwargs["honest_info"])
+
+    def test_failed_bot_can_be_selected(self):
+        broken = TeamSpec("broken", Path("broken.py"), load_error="import failed")
+        ready = make_spec("ready")
+        self.app.match_selection = []
+        with patch("ui.app.discover_bots", return_value=[broken, ready]):
+            self.app.reload_bots()
+        self.assertIn(broken, self.app.failed)
+        self.assertIn(broken, self.app.bots)
+        self.assertIn(broken, self.app.match_selection)
 
 
 if __name__ == "__main__":

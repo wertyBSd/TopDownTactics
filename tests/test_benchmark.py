@@ -25,7 +25,8 @@ class BenchmarkTests(unittest.TestCase):
                 self.closed = False
                 runner = SimpleNamespace(total_errors=0, timeouts=0)
                 self.teams = [
-                    SimpleNamespace(name=team.name, players=[SimpleNamespace(runner=runner)])
+                    SimpleNamespace(name=team.name, players=[SimpleNamespace(runner=runner)],
+                                    bundle=SimpleNamespace(errors=[], constructor_timeouts=0))
                     for team in (first, second)
                 ]
                 self.buy_log = [{"team": first.name, "item": " ARMOR ", "ok": True}]

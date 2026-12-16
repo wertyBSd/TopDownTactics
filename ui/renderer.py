@@ -825,11 +825,20 @@ class Renderer:
                 title = "НИЧЬЯ"
                 subtitle = f"{match.teams[0].score} : {match.teams[1].score}"
                 color = TEXT
+            elif match.winner is None:
+                title = "ДВОЙНОЕ ПОРАЖЕНИЕ"
+                subtitle = "; ".join(f"{name}: {reasons[0]}"
+                                     for name, reasons in match.forfeits.items())
+                color = BAD
             else:
-                winner = match.teams[match.winner] if match.winner is not None else match.teams[0]
+                winner = match.teams[match.winner]
                 title = f"ПОБЕДА: {winner.name}"
-                subtitle = f"{match.teams[0].score} : {match.teams[1].score}"
+                subtitle = ("; ".join(f"{name}: {reasons[0]}"
+                                      for name, reasons in match.forfeits.items())
+                            if match.forfeits else
+                            f"{match.teams[0].score} : {match.teams[1].score}")
                 color = SIDE_COLORS[winner.side]
+            subtitle = ellipsize(self.fonts.h1, subtitle, 600)
             self._banner(surface, title, subtitle, color,
                          hint="R — новый матч · ESC — в меню")
 
@@ -895,7 +904,14 @@ class Renderer:
         max_rows = max(0, int((footer - y) / 18))
         for fixture in played[:max_rows]:
             result = fixture.result
-            outcome = "ничья" if result.draw else f"победа {result.team_names[result.winner]}"
+            if result.draw:
+                outcome = "ничья"
+            elif result.winner is None:
+                outcome = "двойное техническое поражение"
+            else:
+                outcome = f"победа {result.team_names[result.winner]}"
+                if result.forfeits:
+                    outcome += " (техническая)"
             line = (f"{fixture.team_a.name} {result.score[0]}:{result.score[1]} "
                     f"{fixture.team_b.name} — {outcome}")
             draw_text(surface, self.fonts.mono_small, line, (x, y), TEXT_DIM)

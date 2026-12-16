@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from . import config
-from .sandbox import BotRunner, get_log
+from .sandbox import BotRunner, BotTimeout, get_log
 
 IGNORED_PREFIXES = ("_", "template")
 
@@ -105,7 +105,7 @@ def discover_bots(bots_dir: Path = config.BOTS_DIR) -> List[TeamSpec]:
     return result
 
 
-def _limited_call(fn, timeout: float) -> Tuple[bool, Any, str]:
+def _limited_call(fn, timeout: float) -> Tuple[bool, Any, str, bool]:
     """Вызов с таймаутом (для конструкторов ботов)."""
     box: dict = {"done": False, "result": None, "error": ""}
 
@@ -122,10 +122,10 @@ def _limited_call(fn, timeout: float) -> Tuple[bool, Any, str]:
     thread.start()
     thread.join(timeout)
     if not box["done"]:
-        return False, None, f"конструктор не ответил за {timeout:.1f} с"
+        return False, None, f"конструктор не ответил за {timeout:.1f} с", True
     if box["error"]:
-        return False, None, box["error"]
-    return True, box["result"], ""
+        return False, None, box["error"], False
+    return True, box["result"], "", False
 
 
 @dataclass
@@ -135,6 +135,7 @@ class BotBundle:
     name: str
     runners: List[BotRunner] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
+    constructor_timeouts: int = 0
 
     @property
     def active(self) -> bool:
@@ -154,10 +155,11 @@ def instantiate_team(
         return bundle
 
     for index in range(team_size):
-        ok, bot, error = _limited_call(spec.bot_class, timeout)
+        ok, bot, error, timed_out = _limited_call(spec.bot_class, timeout)
         if not ok:
+            bundle.constructor_timeouts += int(timed_out)
             bundle.errors.append(f"игрок {index + 1}: {error}")
-            # Заглушка: игрок будет стоять на месте, но команда не упадёт.
+            # Сохраняем состав команды; Match зафиксирует техническое поражение.
             bundle.runners.append(BotRunner(None, spec.name, index))
             continue
         runner = BotRunner(bot, spec.name, index)
@@ -167,7 +169,17 @@ def instantiate_team(
             "team_size": team_size,
             "seed": seed,
         }
-        runner.call("setup", setup_info, timeout=timeout)
+        try:
+            runner.call("setup", setup_info, timeout=timeout)
+        except BotTimeout:
+            if not runner.timed_out:
+                raise
+            runner.dead = True
+            if not runner.timeouts:
+                runner.timeouts += 1
+            if not runner.last_error:
+                runner.last_error = "превышен лимит в setup()"
+            get_log().write(spec.name, "setup", runner.last_error)
         bundle.runners.append(runner)
     return bundle
 

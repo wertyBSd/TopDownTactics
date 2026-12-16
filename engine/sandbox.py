@@ -4,7 +4,8 @@
 гонять состояние через рабочие потоки). Зависание обнаруживает отдельный
 сторожевой поток: если бот не уложился в лимит, в поток симуляции
 асинхронно выбрасывается ``BotTimeout``, который перехватывается вокруг
-вызова. Ошибки не роняют матч: бот просто пропускает раунд.
+вызова. Движок использует сведения об ошибках и таймаутах для завершения
+матча техническим поражением команды.
 """
 
 from __future__ import annotations
@@ -118,12 +119,13 @@ class _Watchdog:
                     if now >= item[2]:
                         expired.append(item)
                         self._active.pop(key, None)
-            for runner, thread_id, _, method in expired:
-                runner.timed_out = True
-                runner.last_error = f"превышен лимит {int(config.BOT_CALL_TIMEOUT * 1000)} мс в {method}()"
+                        runner, thread_id, _, method = item
+                        runner.timed_out = True
+                        runner.last_error = f"превышен лимит в {method}()"
+                        _async_raise(thread_id, BotTimeout)
+            for runner, _, _, method in expired:
                 get_log().write(runner.team, method,
                                 "таймаут: бот не ответил за отведённое время")
-                _async_raise(thread_id, BotTimeout)
 
     def stop(self) -> None:
         self._stop = True
@@ -157,7 +159,7 @@ class BotRunner:
         self.errors += 1
         self.total_errors += 1
         get_log().write(self.team, method, self.last_error)
-        # По условию задачи упавший бот стоит на месте до конца раунда.
+        # Матч проверяет ошибку после вызовов ботов текущего тика.
         self.disabled = True
         if self.total_errors > config.BOT_MAX_ERRORS_PER_MATCH:
             self.dead = True

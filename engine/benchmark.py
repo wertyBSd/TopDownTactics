@@ -40,11 +40,13 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             try:
                 result = match.run_to_end()
                 errors = {
-                    team.name: sum(p.runner.total_errors for p in team.players if p.runner)
+                    team.name: (sum(p.runner.total_errors for p in team.players if p.runner)
+                                + len(team.bundle.errors) - team.bundle.constructor_timeouts)
                     for team in match.teams
                 }
                 timeouts = {
-                    team.name: sum(p.runner.timeouts for p in team.players if p.runner)
+                    team.name: (sum(p.runner.timeouts for p in team.players if p.runner)
+                                + team.bundle.constructor_timeouts)
                     for team in match.teams
                 }
                 spending = {
@@ -66,7 +68,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
     for team in (team_a, team_b):
         diffs = []
         wins_by_seed = []
-        wins = draws = errors = timeouts = spending = 0
+        wins = losses = draws = forfeits = errors = timeouts = spending = 0
         for index, entry in enumerate(matches):
             result = entry["result"]
             side = result["teams"].index(team.name)
@@ -77,11 +79,15 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                 wins_by_seed.append(0)
             wins_by_seed[-1] += won
             draws += result["draw"]
+            failures = result.get("forfeits", {})
+            forfeits += team.name in failures
+            losses += team.name in failures or (not result["draw"] and not won)
             errors += entry["errors"][team.name]
             timeouts += entry["timeouts"][team.name]
             spending += entry["spending"][team.name]
         summary[team.name] = {
-            "matches": len(matches), "wins": wins, "draws": draws,
+            "matches": len(matches), "wins": wins, "losses": losses, "draws": draws,
+            "forfeits": forfeits,
             "win_rate": wins / len(matches),
             "win_rate_ci95": _paired_win_interval(wins_by_seed),
             "round_diff_median": statistics.median(diffs),

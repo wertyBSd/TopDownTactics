@@ -170,6 +170,7 @@ class InstantiateTests(unittest.TestCase):
         self.assertIsNone(bundle.runners[0].bot)
         self.assertFalse(bundle.active)
         self.assertIn("конструктор", bundle.errors[0])
+        self.assertEqual(bundle.constructor_timeouts, 1)
 
     def test_missing_class(self):
         spec = TeamSpec("none", Path("none.py"), load_error="нет класса")
@@ -295,10 +296,12 @@ class BotRunnerTests(unittest.TestCase):
             self.assertLess(elapsed, 0.3)
             runner = match.teams[0].players[0].runner
             self.assertTrue(runner.dead)
-            # Матч не упал и продолжает считать тики.
+            self.assertTrue(match.finished)
+            self.assertEqual(match.winner, 1)
+            self.assertIn("hang", match.forfeits)
+            tick_count = match.tick_count
             match.tick()
-            self.assertFalse(match.finished)
-            self.assertGreaterEqual(match.tick_count, 4)
+            self.assertEqual(match.tick_count, tick_count)
         finally:
             match.close()
 

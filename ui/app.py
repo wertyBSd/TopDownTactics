@@ -79,7 +79,7 @@ class App:
     # ------------------------------------------------------------------
     def reload_bots(self) -> None:
         specs = discover_bots()
-        self.bots = [s for s in specs if s.ok]
+        self.bots = list(specs)
         self.failed = [s for s in specs if not s.ok]
         self.tournament_selection = list(self.bots)
         if len(self.match_selection) < 2:
@@ -242,7 +242,7 @@ class App:
             y += 27
 
         status_y = 650
-        loaded = len(self.bots)
+        loaded = len(self.bots) - len(self.failed)
         draw_text(self.screen, self.renderer.fonts.small_bold,
                   f"Загружено команд: {loaded}",
                   (SCREEN_W // 2, status_y), GOOD if loaded >= 2 else BAD,
@@ -252,7 +252,7 @@ class App:
             draw_text(self.screen, self.renderer.fonts.tiny,
                       f"Не загрузились: {names}", (SCREEN_W // 2, status_y + 24),
                       BAD, align="center")
-        if loaded < 2:
+        if len(self.bots) < 2:
             draw_text(self.screen, self.renderer.fonts.body,
                       "Положите минимум два бота в папку bots/ и перезапустите.",
                       (SCREEN_W // 2, status_y + 52), WARN, align="center")

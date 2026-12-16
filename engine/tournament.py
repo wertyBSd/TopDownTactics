@@ -205,10 +205,12 @@ class Tournament:
             row.played += 1
             row.rounds_won += own
             row.rounds_lost += other
-            if own > other:
+            if row.name in result.forfeits:
+                row.losses += 1
+            elif result.winner == (0 if is_a else 1):
                 row.wins += 1
                 row.points += 3
-            elif own == other:
+            elif result.draw:
                 row.draws += 1
                 row.points += 1
             else:
@@ -340,13 +342,19 @@ class Tournament:
                 continue
             if result.draw:
                 outcome = "ничья"
+            elif result.winner is None:
+                outcome = "двойное техническое поражение"
             else:
                 outcome = f"победа {result.team_names[result.winner]}"
+                if result.forfeits:
+                    outcome += " (техническое поражение соперника)"
             lines.append(
                 f"[{fixture.index + 1:>2}] {fixture.team_a.name} "
                 f"{result.score[0]}:{result.score[1]} {fixture.team_b.name} "
                 f"— {outcome} ({result.rounds} раундов, seed {result.seed})"
             )
+            for name, reasons in result.forfeits.items():
+                lines.append(f"     Техническое поражение {name}: {'; '.join(reasons)}")
         lines += [
             "",
             "ИТОГОВАЯ ТАБЛИЦА",

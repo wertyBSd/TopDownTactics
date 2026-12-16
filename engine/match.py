@@ -61,6 +61,7 @@ class MatchResult:
     rounds: int
     seed: int
     round_history: List[dict] = field(default_factory=list)
+    forfeits: Dict[str, List[str]] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -71,6 +72,7 @@ class MatchResult:
             "rounds": self.rounds,
             "seed": self.seed,
             "round_history": self.round_history,
+            "forfeits": self.forfeits,
         }
 
 
@@ -130,6 +132,7 @@ class Match:
         self.finished = False
         self.winner: Optional[int] = None
         self.is_draw = False
+        self.forfeits: Dict[str, List[str]] = {}
 
         for player in self.players:
             if player.runner is not None:
@@ -138,7 +141,8 @@ class Match:
         self.state_builder = StateBuilder(self)
         self._runners = [p.runner for p in self.players if p.runner is not None]
         self._defusing_this_tick = False
-        self._start_round(1)
+        if not self._finish_bot_failures():
+            self._start_round(1)
 
     # ------------------------------------------------------------------
     # Создание
@@ -203,7 +207,43 @@ class Match:
             rounds=self.round_no,
             seed=self.seed,
             round_history=history,
+            forfeits={name: list(reasons) for name, reasons in self.forfeits.items()},
         )
+
+    def _finish_bot_failures(self) -> bool:
+        """Завершает матч, если хотя бы один экземпляр команды отказал."""
+        for team in self.teams:
+            reasons = list(team.bundle.errors) if team.bundle is not None else []
+            for player in team.players:
+                runner = player.runner
+                if runner is not None and (runner.total_errors or runner.timeouts or runner.timed_out):
+                    detail = runner.last_error.splitlines()[0] if runner.last_error else "таймаут"
+                    reasons.append(f"{player.name}: {detail}")
+            if reasons:
+                self.forfeits[team.name] = reasons
+                get_log().write(team.name, "forfeit", "; ".join(reasons))
+        if not self.forfeits:
+            return False
+        self.finished = True
+        self.is_draw = False
+        surviving = [team.index for team in self.teams if team.name not in self.forfeits]
+        self.winner = surviving[0] if len(surviving) == 1 else None
+        return True
+
+    def _call_bot(self, player: Player, method: str, *args, timeout=None):
+        runner = player.runner
+        try:
+            return runner.call(method, *args, timeout=timeout)
+        except BotTimeout:
+            if not runner.timed_out:
+                raise
+            runner.dead = True
+            if not runner.timeouts:
+                runner.timeouts += 1
+            if not runner.last_error:
+                runner.last_error = f"превышен лимит в {method}()"
+            get_log().write(player.team, method, runner.last_error)
+            return None
 
     # ------------------------------------------------------------------
     # Раунды
@@ -258,14 +298,16 @@ class Match:
 
         self._add_event("round", f"Раунд {number}: закупка")
         self._bot_round_start()
+        self._finish_bot_failures()
 
     def _bot_round_start(self) -> None:
         """Вызов on_round_start и buy перед началом раунда."""
         try:
             self._bot_round_start_calls()
         except BotTimeout:
-            # Асинхронное исключение сторожа может прилететь уже после
-            # возврата из метода бота — раунд всё равно должен начаться.
+            # Асинхронное исключение сторожа может прилететь после вызова.
+            if not any(p.runner is not None and p.runner.timed_out for p in self.players):
+                raise
             for p in self.players:
                 if p.runner is not None and p.runner.timed_out:
                     p.runner.dead = True
@@ -277,8 +319,8 @@ class Match:
             if runner is None:
                 continue
             state = self.state_builder.build(player)
-            runner.call("on_round_start", state, timeout=config.BOT_SETUP_TIMEOUT)
-            items = runner.call("buy", state, timeout=config.BOT_SETUP_TIMEOUT)
+            self._call_bot(player, "on_round_start", state, timeout=config.BOT_SETUP_TIMEOUT)
+            items = self._call_bot(player, "buy", state, timeout=config.BOT_SETUP_TIMEOUT)
             if isinstance(items, dict):
                 items = items.get("items", [])
             if not isinstance(items, (list, tuple)):
@@ -348,15 +390,20 @@ class Match:
     # Основной тик
     # ------------------------------------------------------------------
     def tick(self) -> None:
+        if self.finished:
+            return
         try:
             self._tick_once()
         except BotTimeout:
             # Страховка на случай, если асинхронное исключение сторожа
             # прилетело уже после возврата из метода бота.
+            if not any(p.runner is not None and p.runner.timed_out for p in self.players):
+                raise
             for p in self.players:
                 if p.runner is not None and p.runner.timed_out:
                     p.runner.dead = True
             self._add_event("bot_timeout", "Бот превысил лимит времени")
+            self._finish_bot_failures()
 
     def _tick_once(self) -> None:
         dt = config.TICK_DT
@@ -379,10 +426,15 @@ class Match:
             except BotTimeout:
                 # Страховка на случай, если асинхронное исключение сторожа
                 # прилетело уже после возврата из метода бота.
+                if not any(p.runner is not None and p.runner.timed_out for p in self.players):
+                    raise
                 for p in self.players:
                     if p.runner is not None and p.runner.timed_out:
                         p.runner.dead = True
                 self._add_event("bot_timeout", "Бот превысил лимит времени")
+                self._finish_bot_failures()
+            if self.finished:
+                return
             combat.update_grenades(self, dt)
             self._pickup_bomb()
             round_rules.tick_bomb(self, dt)
@@ -410,6 +462,7 @@ class Match:
 
         self._defusing_this_tick = False
         interval = max(1, int(config.BOT_THINK_INTERVAL))
+        actions = []
         for player in self.players:
             if not player.alive or player.runner is None:
                 continue
@@ -419,7 +472,7 @@ class Match:
                 continue
             if (self.tick_count + player.pid) % interval == 0:
                 state = self.state_builder.build(player)
-                action = runner.call("update", state)
+                action = self._call_bot(player, "update", state)
                 if isinstance(action, dict):
                     player.last_action = {
                         key: action[key] for key in CONTINUOUS_ACTION_KEYS if key in action
@@ -428,13 +481,11 @@ class Match:
                     player.last_action = {}
             else:
                 action = player.last_action
-            try:
-                self._apply_action(player, action, dt)
-            except Exception as exc:  # noqa: BLE001 — бот не должен ронять матч
-                get_log().write(player.team, "action",
-                                f"{type(exc).__name__}: {exc}")
-                runner.disabled = True
-                player.last_action = {}
+            actions.append((player, action))
+        if self._finish_bot_failures():
+            return
+        for player, action in actions:
+            self._apply_action(player, action, dt)
         # Разминирование идёт, только пока кто-то его держит.
         if not self._defusing_this_tick and self.bomb.state == "planted":
             self.bomb.defuse_progress = 0.0

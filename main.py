@@ -59,8 +59,12 @@ def _match_report(result: MatchResult) -> str:
     ]
     if result.draw:
         lines.append("Итог: ничья")
+    elif result.winner is None:
+        lines.append("Итог: двойное техническое поражение")
     else:
         lines.append(f"Победитель: {result.team_names[result.winner]}")
+    for team, reasons in result.forfeits.items():
+        lines.append(f"Техническое поражение {team}: {'; '.join(reasons)}")
     lines += ["", "РАУНДЫ", f"{'#':>2} {'Победитель':<22} {'Причина':<24} {'Счёт':>5}"]
     for entry in result.round_history:
         winner = entry["winner"] or "—"
@@ -85,7 +89,7 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
     team_b = _resolve(specs, args.match[1])
     if team_a is None or team_b is None:
         missing = args.match[0] if team_a is None else args.match[1]
-        print(f"Команда не найдена или не загрузилась: {missing}", file=sys.stderr)
+        print(f"Команда не найдена: {missing}", file=sys.stderr)
         _print_bot_list(specs)
         return 2
     if team_a.name == team_b.name:
@@ -116,15 +120,15 @@ def run_headless_tournament(specs: Sequence[TeamSpec], args: argparse.Namespace)
                 continue
             spec = _resolve(specs, raw)
             if spec is None:
-                print(f"Команда не найдена или не загрузилась: {raw}", file=sys.stderr)
+                print(f"Команда не найдена: {raw}", file=sys.stderr)
                 _print_bot_list(specs)
                 return 2
             if spec not in teams:
                 teams.append(spec)
     else:
-        teams = [spec for spec in specs if spec.ok]
+        teams = list(specs)
     if len(teams) < 2:
-        print("Для турнира нужно минимум две загруженные команды.", file=sys.stderr)
+        print("Для турнира нужно минимум две команды.", file=sys.stderr)
         _print_bot_list(specs)
         return 2
 
@@ -148,7 +152,7 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
     team_a = _resolve(specs, args.bench[0])
     team_b = _resolve(specs, args.bench[1])
     if team_a is None or team_b is None:
-        print("Команда для бенчмарка не найдена или не загрузилась.", file=sys.stderr)
+        print("Команда для бенчмарка не найдена.", file=sys.stderr)
         return 2
     if team_a.name == team_b.name or args.bench_seeds < 1:
         print("Нужны разные команды и положительное количество seed.", file=sys.stderr)
