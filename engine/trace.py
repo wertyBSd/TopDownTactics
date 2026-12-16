@@ -3,7 +3,53 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from typing import TextIO
+
+
+def world_snapshot(match) -> dict:
+    """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
+    players = []
+    for player in match.players:
+        fields = {key: value for key, value in vars(player).items() if key != "runner"}
+        fields["known_smokes"] = sorted(player.known_smokes)
+        runner = player.runner
+        fields["runner_status"] = None if runner is None else {
+            "errors": runner.errors, "total_errors": runner.total_errors,
+            "timeouts": runner.timeouts, "timed_out": runner.timed_out,
+            "last_error": runner.last_error, "dead": runner.dead, "disabled": runner.disabled,
+        }
+        players.append(fields)
+    builder = match.state_builder
+    return {
+        "tick": match.tick_count, "time": match.time, "time_total": match.time_total,
+        "round": asdict(match.round_state), "round_no": match.round_no,
+        "round_results": [asdict(result) for result in match.round_results],
+        "teams": [{"name": team.name, "side": team.side, "score": team.score,
+                   "loss_streak": team.loss_streak} for team in match.teams],
+        "players": players, "bomb": asdict(match.bomb),
+        "hostage": asdict(match.hostage) if match.hostage is not None else None,
+        "vip_id": match.vip_id, "active_sites": [site.name for site in match.active_sites],
+        "tiles": match.map.tiles,
+        "doors": [asdict(item) for item in match.map.doors],
+        "covers": [asdict(item) for item in match.map.covers],
+        "smokes": [asdict(item) for item in match.smokes],
+        "grenades": [asdict(item) for item in match.grenades],
+        "decoys": [asdict(item) for item in match.decoys],
+        "fires": [asdict(item) for item in match.fires],
+        "dropped_weapons": [asdict(item) for item in match.dropped_weapons],
+        "tracers": match.tracers, "impacts": match.impacts, "blasts": match.blasts,
+        "sounds": match.sounds, "chat": match.chat, "radio": match.radio,
+        "events": match.events, "killfeed": match.killfeed,
+        "weapon_seq": match.weapon_seq, "sound_seq": match.sound_seq,
+        "radio_seq": match.radio_seq, "sides_swapped": match.sides_swapped,
+        "finished": match.finished, "winner": match.winner, "draw": match.is_draw,
+        "forfeits": match.forfeits, "rng_state": match.rng.getstate(),
+        "known_doors": builder._known_doors, "known_covers": builder._known_covers,
+        "door_signatures": builder._door_signatures, "door_revisions": builder._door_revisions,
+        "first_contacts": getattr(match, "first_contacts", None),
+        "recent_kills": match._recent_kills,
+    }
 
 
 class TraceWriter:

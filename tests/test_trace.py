@@ -37,6 +37,8 @@ class TraceTests(unittest.TestCase):
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
                 entries = [json.loads(line) for line in original.splitlines()]
                 entries[0].pop("initial_failures")
+                entries[0].pop("world_snapshots")
+                entries = [entry for entry in entries if entry["type"] != "world"]
                 for entry in entries:
                     if entry["type"] == "return":
                         for key in ("runner_errors", "last_error", "dead", "disabled"):
@@ -46,6 +48,11 @@ class TraceTests(unittest.TestCase):
                 entries = [json.loads(line) for line in original.splitlines()]
                 call = next(entry for entry in entries if entry["type"] == "call")
                 call["state"]["me"]["hp"] = -1
+                path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 2)
+                entries = [json.loads(line) for line in original.splitlines()]
+                world = next(entry for entry in entries if entry["type"] == "world")
+                world["state"]["players"][0]["hp"] = -1
                 path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 2)
                 entries = [json.loads(line) for line in original.splitlines()]
@@ -59,7 +66,8 @@ class TraceTests(unittest.TestCase):
             self.assertEqual((events[0]["format_version"], events[0]["seed"]), (1, 12))
             self.assertEqual(events[0]["teams"], ["alpha", "beta"])
             self.assertEqual(events[-1]["type"], "result")
-            calls = events[1:-1]
+            self.assertTrue(any(event["type"] == "world" for event in events))
+            calls = [event for event in events if event["type"] in ("call", "return")]
             self.assertEqual(len(calls) % 2, 0)
             for call, response in zip(calls[::2], calls[1::2]):
                 self.assertEqual((call["type"], response["type"]), ("call", "return"))

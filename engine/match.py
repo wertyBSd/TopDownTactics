@@ -22,7 +22,7 @@ from .sandbox import BotRunner, BotTimeout, get_log
 from .scenarios import ScenarioBomb, ScenarioLoadout
 from .state import StateBuilder
 from .stuck import StuckTracker
-from .trace import TraceWriter
+from .trace import TraceWriter, world_snapshot
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
 CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload",
@@ -236,7 +236,7 @@ class Match:
         self._defusing_this_tick = False
         if self.trace is not None:
             self.trace.write(
-                "header", format_version=1, seed=self.seed,
+                "header", format_version=1, world_snapshots=1, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -274,6 +274,8 @@ class Match:
             )
         if not self._finish_bot_failures():
             self._start_round(1)
+        if self.trace is not None:
+            self.trace.write("world", state=world_snapshot(self))
 
     # ------------------------------------------------------------------
     # Создание
@@ -648,6 +650,8 @@ class Match:
                     p.runner.dead = True
             self._add_event("bot_timeout", "Бот превысил лимит времени")
             self._finish_bot_failures()
+        if self.trace is not None:
+            self.trace.write("world", state=world_snapshot(self))
 
     def _tick_once(self) -> None:
         dt = config.TICK_DT
