@@ -315,4 +315,5 @@ def explode_bomb(match, x: float, y: float) -> None:
 
 def spread_preview(player: Player) -> float:
     """Текущий разброс в градусах (для HUD/подсказок)."""
-    return current_spread(player.weapon, player.moving, player.blind)
+    return current_spread(player.weapon, player.moving, player.blind,
+                          player.crouching, player.walking)

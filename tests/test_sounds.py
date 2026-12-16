@@ -2,7 +2,7 @@ import math
 import unittest
 from unittest.mock import patch
 
-from engine import config
+from engine import combat, config
 from engine.geometry import angle_diff, angle_to
 from tests.helpers import make_match, player, put
 
@@ -106,6 +106,7 @@ class SoundObservationTests(unittest.TestCase):
                 self.assertEqual(state["me"]["crouching"], stance == "crouch")
                 self.assertEqual(state["me"]["walking"], stance == "walk")
                 self.assertAlmostEqual(state["me"]["move_speed"], self.source.speed)
+                self.assertAlmostEqual(combat.spread_preview(self.source), spread[stance])
         self.assertAlmostEqual(distance["walk"] / distance["run"], config.WALK_SPEED_MULT)
         self.assertAlmostEqual(distance["crouch"] / distance["run"], config.CROUCH_SPEED_MULT)
         self.assertGreater(spread["run"], spread["walk"])
