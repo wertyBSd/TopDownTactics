@@ -608,6 +608,13 @@ class Match:
         if len(self.killfeed) > 8:
             self.killfeed = self.killfeed[-8:]
         self._add_event("kill", f"{killer.name if killer else '—'} → {victim.name} ({weapon_name})")
+        participants = [p for p in (killer, victim) if p is not None]
+        self.events[-1]["visible_to"] = {
+            observer.pid for observer in self.players
+            if all(p.side == observer.side
+                   or self.state_builder._player_visibility(observer, p)[0]
+                   for p in participants)
+        }
 
     def add_chat(self, player: Player, text: str) -> None:
         self.chat.append({

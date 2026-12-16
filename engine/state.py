@@ -127,6 +127,15 @@ class StateBuilder:
             return False
         return self.match.map.los_clear(observer.pos, target.pos, self.match.smokes)
 
+    def _player_visibility(self, observer, target) -> Tuple[bool, bool]:
+        if self._can_see(observer, target):
+            return True, False
+        if (observer.alive and observer.blind <= 0.0
+                and v_dist(observer.pos, target.pos) <= config.PROXIMITY_RADIUS
+                and self.match.map.los_clear(observer.pos, target.pos, self.match.smokes)):
+            return True, True
+        return False, False
+
     # ------------------------------------------------------------------
     def _new_state(self, player) -> dict:
         state = dict(self._static)
@@ -174,19 +183,9 @@ class StateBuilder:
         for enemy in match.players:
             if enemy.side == player.side or not enemy.alive:
                 continue
-            visible = self._can_see(player, enemy)
-            proximity = False
+            visible, proximity = self._player_visibility(player, enemy)
             if not visible:
-                # В упор враг заметен и вне конуса обзора: слышно дыхание
-                # и шаги. Стены, дым и слепота всё равно мешают.
-                if player.blind > 0.0:
-                    continue
-                distance = v_dist(player.pos, enemy.pos)
-                if distance > config.PROXIMITY_RADIUS:
-                    continue
-                if not self.match.map.los_clear(player.pos, enemy.pos, self.match.smokes):
-                    continue
-                proximity = True
+                continue
             player.last_seen[enemy.pid] = (enemy.x, enemy.y, now)
             info = enemy_pool.get(enemy.pid)
             if info is None:
@@ -295,6 +294,9 @@ class StateBuilder:
             if age < 0 or age > config.SOUND_MEMORY:
                 continue
             if sound["pid"] == player.pid:
+                continue
+            if (match.honest_info and sound["kind"] == "bomb_drop"
+                    and sound["team"] != player.team):
                 continue
             radius = SOUND_RADIUS.get(sound["kind"], 500.0)
             source_pos = (sound["x"], sound["y"])
@@ -427,6 +429,8 @@ class StateBuilder:
                 if now - ev["t"] <= 4.0
                 and (not match.honest_info or player.side == config.ATTACK
                      or ev["type"] not in ("bomb_dropped", "bomb_pickup"))
+                and (not match.honest_info or "visible_to" not in ev
+                     or player.pid in ev["visible_to"])
             ][-6:]
             if match.honest_info:
                 for event in events:

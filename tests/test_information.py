@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from engine import config
+from engine import combat, config
 from engine.map import Smoke
 from engine.tournament import Tournament
 from tests.helpers import make_match, make_spec, player, put
@@ -177,6 +177,7 @@ class BombKnowledgeTests(unittest.TestCase):
         self.assertTrue(bomb["knowledge"]["known"])
 
     def test_unseen_bomb_drop_and_pickup_are_not_announced_to_defender(self):
+        put(self.defender, 1008, 144)
         self.match.drop_bomb(self.attacker)
         self.match._add_event("bomb_pickup", "attacker picked up bomb")
         state = self.match.state_builder.build(self.defender)
@@ -184,6 +185,10 @@ class BombKnowledgeTests(unittest.TestCase):
         self.assertIsNone(state["bomb"]["pos"])
         self.assertFalse(any(e["type"] in ("bomb_dropped", "bomb_pickup")
                              for e in state["events"]))
+        self.assertFalse(any(s["type"] == "bomb_drop" for s in state["sounds"]))
+        self.match.honest_info = False
+        self.assertTrue(any(s["type"] == "bomb_drop"
+                            for s in self.match.state_builder.build(self.defender)["sounds"]))
 
     def test_unseen_defuse_progress_is_not_revealed_to_attackers(self):
         self.match.bomb.state = "planted"
@@ -222,6 +227,54 @@ class SmokeDiscoveryTests(unittest.TestCase):
         self.match.honest_info = False
         self.assertEqual(self.match.state_builder.build(self.observer)["smokes"],
                          [(1072, 144, 30)])
+
+
+class KillEventVisibilityTests(unittest.TestCase):
+    def setUp(self):
+        self.match = make_match(team_size=2, seed=18)
+        self.addCleanup(self.match.close)
+        self.observer = player(self.match, 0)
+        self.ally = player(self.match, 0, 1)
+        self.enemy = player(self.match, 1)
+        put(self.observer, 1008, 144, angle=0.0)
+        put(self.ally, 1008, 144)
+
+    def test_unseen_enemy_death_is_not_revealed_by_event(self):
+        put(self.enemy, 624, 400)
+        self.match.add_kill(self.ally, self.enemy, "weapon", "bullet")
+        self.assertFalse(any(event["type"] == "kill" for event in
+                             self.match.state_builder.build(self.observer)["events"]))
+        self.match.honest_info = False
+        self.assertTrue(any(event["type"] == "kill" for event in
+                            self.match.state_builder.build(self.observer)["events"]))
+
+    def test_observed_event_is_retained_after_enemy_moves(self):
+        put(self.enemy, 1072, 144)
+        self.match.add_kill(self.ally, self.enemy, "weapon", "bullet")
+        put(self.enemy, 624, 400)
+        events = self.match.state_builder.build(self.observer)["events"]
+        self.assertTrue(any(event["type"] == "kill" and self.enemy.name in event["text"]
+                            for event in events))
+
+    def test_unseen_enemy_killer_is_not_named(self):
+        put(self.enemy, 624, 400)
+        self.match.add_kill(self.enemy, self.ally, "weapon", "bullet")
+        self.assertFalse(any(event["type"] == "kill" for event in
+                             self.match.state_builder.build(self.observer)["events"]))
+
+    def test_proximity_detection_applies_to_event_visibility(self):
+        put(self.enemy, 1030, 144)
+        self.observer.angle = 3.141592653589793
+        self.match.add_kill(self.ally, self.enemy, "weapon", "bullet")
+        self.assertTrue(any(event["type"] == "kill" for event in
+                            self.match.state_builder.build(self.observer)["events"]))
+
+    def test_lethal_damage_records_visibility_at_death(self):
+        put(self.enemy, 1072, 144)
+        combat.apply_damage(self.match, self.enemy, 200, self.ally)
+        self.assertFalse(self.enemy.alive)
+        self.assertTrue(any(event["type"] == "kill" for event in
+                            self.match.state_builder.build(self.observer)["events"]))
 
 
 class LegacyModeTests(unittest.TestCase):
