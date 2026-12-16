@@ -1,47 +1,42 @@
 # Top-Down Tactics
 
-Тактический шутер сверху вниз для **ботов против ботов**. Игрок не стреляет
-и не управляет персонажем — он смотрит, как сражаются программы, написанные
-на Python. Есть одиночные матчи и круговой турнир «каждый с каждым» с
-таблицей, протоколом и экраном победителя.
+**English** | [Русский](README.ru.md) | [简体中文](README.zh-CN.md)
 
-- 2 команды по 3 или 5 ботов, матч до 11 побед, максимум 20 раундов.
-- Смена сторон после 10-го раунда, ничья 10:10.
-- Карта 1280×768 в декорациях итальянского города: брусчатка, черепичные
-  крыши, каменные стены, кафе, фонтаны, кипарисы и фонари Вероны.
-- Непростреливаемые и простреливаемые стены, точки A и B, закладка и
-  разминирование бомбы.
-- Экономика Counter-Strike: стартовые $800, награды за убийства, победы,
-  поражения, плент и дефьюз; пистолеты, SMG, винтовки, AWP, броня, HE,
-  дым и флешки.
-- Туман войны: у каждого бота свой конус обзора 110°, рейкасты по стенам,
-  дым, слух (выстрелы, шаги, взрывы) и доклады союзников.
-- Навигация с запасом под радиус бота: пути не срезают углы, а упёршийся
-  в стену бот автоматически обходит препятствие.
-- Зафиксированная математика разброса: у каждого оружия известен конус,
-  вероятность попадания на дистанции и первая стена по линии прицела.
-- Нож у всех ботов и ближняя заметность в упор: пустой магазин не
-  превращает дуэль в «стоим и смотрим друг на друга».
-- Боты доверенные и работают в одном процессе с игрой. Ошибка или таймаут
-  любого игрока приводят к техническому поражению его команды.
-- Турнир: round-robin, очки 3/1/0, тай-брейк по разнице раундов, скорости
-  1×/2×/5×/мгновенно, протокол в `reports/`.
-- Детерминированная симуляция с фиксированным шагом 60 Гц: результат не
-  зависит от FPS и выбранной скорости показа.
-- Масштабируемое окно, полноэкранный режим и камера с зумом и панорамой.
+[Release notes](RELEASE_NOTES.md)
 
-## План развития
+A top-down tactical shooter for **bots versus bots**. Players do not control
+characters; they watch Python programs compete in single matches or a
+round-robin tournament with standings, a protocol, and a winner screen.
 
-Игра должна проверять модели на логику, математику, тактику и
-нестандартное мышление, а не только на скорость реакции. Полный план —
-**[PLAN.md](PLAN.md)**: честная информация и радио, глубокая экономика,
-утилита и геометрия, новые режимы, сценарный бенчмарк с Elo и метриками,
-и 2.5D. Античит-песочница исключена из текущего объёма. Этап 0 (навигация и прозрачный разброс) уже
-реализован; следующие этапы добавляются без ломки старого API.
+- Two teams of 3 or 5 bots; first to 11 round wins, at most 20 rounds.
+  Sides switch after round 10; 10:10 is a draw.
+- A 1280×768 map decorated as Verona, Italy, with cobblestones, tiled roofs,
+  stone walls, cafés, fountains, cypresses, and lamps.
+- Solid and penetrable walls, bombsites A and B, planting and defusing.
+- Counter-Strike-style economy: $800 starting money; rewards for kills,
+  wins, losses, planting, and defusing; pistols, SMGs, rifles, AWP, armor,
+  HE, smoke, and flash grenades.
+- Fog of war: each bot has its own 110° field of view, wall raycasts, smoke,
+  hearing, and teammate reports.
+- Navigation accounts for player radius; a stuck bot attempts to slide around
+  obstacles. Spread, hit probability, and the first wall on the aim line are
+  available to bots. Every player has a knife and can notice nearby enemies.
+- Bots are trusted and run in the game's process. An error or timeout by any
+  player results in a technical loss for that team.
+- Round-robin tournament: 3/1/0 points, round-difference tie-break, speed
+  controls, and a protocol in `reports/`.
+- Deterministic simulation at a fixed 60 Hz, independent of display FPS and
+  playback speed. The window scales and the camera supports zoom and panning.
 
-## Установка
+## Development plan
 
-Нужен Python 3.10+ (проверено на 3.13) и `pygame-ce`.
+The project tests logic, mathematics, tactics, and creative thinking rather
+than just reaction speed. See [PLAN.md](PLAN.md) for the development plan.
+Anti-cheat sandboxing is outside the current scope.
+
+## Installation
+
+Python 3.10+ and `pygame-ce` are required (tested with Python 3.13).
 
 ```bash
 python -m venv .venv
@@ -53,296 +48,268 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-`pygame-ce` — современный форк pygame; модуль по-прежнему называется
-`pygame`. Не устанавливайте одновременно классический `pygame` и
-`pygame-ce`.
+`pygame-ce` is imported as `pygame`. Do not install classic `pygame` and
+`pygame-ce` together.
 
-## Запуск
+## Launch and controls
 
 ```bash
 python main.py
 ```
 
-Откроется меню:
+The startup logo is loaded from `ui/assets/logo.png`, displayed for two
+seconds, then faded out. The menu background comes from
+`ui/assets/menu_background.jpg`, scaled without distortion and center-cropped.
+If either file cannot be loaded, a warning is emitted and the logo is skipped
+or the standard background is used.
 
-- **Одиночный матч** — выбрать две команды и размер состава (3 или 5).
-- **Турнир** — отметить участников; каждый сыграет с каждым один раз.
-- **Выход**.
+The main menu offers a single match, a tournament, or exit. The flag at the
+top right selects English (default), Russian, Simplified Chinese, Japanese,
+German, French, or Spanish. The choice persists in the per-user settings file:
+`%APPDATA%\TopDownTactics\settings.json` on Windows, or
+`$XDG_CONFIG_HOME/TopDownTactics/settings.json` (default
+`~/.config/TopDownTactics/settings.json`) elsewhere. Chinese and Japanese
+need installed system fonts with the corresponding characters; a warning is
+emitted when none is found. Console output, reports, and bot-authored
+messages are not translated.
 
-### Управление
-
-| Экран | Клавиши |
+| Screen | Controls |
 |---|---|
-| Везде | `F11` / `F` / `Alt+Enter` — полный экран |
-| Меню | `Enter` — матч, `T` — турнир, `Esc` — выход |
-| Выбор команд | клик по карточке, `M` — случайные соперники, `S` — размер команды, `Enter` — начать |
-| Выбор турнира | клик по строке, кнопки «Все»/«Никого», `S` — размер, `Enter` — начать |
-| Матч / турнир | `1` — реальное время (по умолчанию), `2` — 2×, `5` — 5×, `0` — мгновенно, `Пробел` — пауза, `Esc` — в меню |
-| Камера | колесо мыши или `+`/`-` — зум, стрелки или `WASD` — панорама, перетаскивание правой/средней кнопкой, `C` или `Home` — вернуть центр |
-| Одиночный матч | `R` — перезапустить с тем же составом |
-| Турнир | `P` — сохранить протокол; после финала `Enter` — новый турнир |
+| Anywhere | `F11`, `F`, or `Alt+Enter`: fullscreen |
+| Menu | `Enter`: match; `T`: tournament; `Esc`: exit |
+| Team selection | click cards; `M`: random opponents; `S`: team size; `Enter`: start |
+| Tournament selection | click rows; select all/none; `S`: team size; `Enter`: start |
+| Match/tournament | `1`, `2`, `5`: playback speed; `0`: instant; `Space`: pause; `Esc`: menu |
+| Camera | wheel or `+`/`-`: zoom; arrows or `WASD`: pan; drag with right/middle mouse; `C`/`Home`: center |
+| Single match | `R`: restart with the same teams and seed |
+| Tournament | `P`: save protocol; after the final, `Enter`: new tournament |
 
-Матч по умолчанию идёт в реальном времени, как будто играют люди. Если
-хочется быстрее — `2`, `5` или `0`. Скорость влияет только на показ:
-симуляция всё равно считается фиксированными тиками.
+Matches start at real-time speed. Changing playback speed only changes how
+many fixed simulation ticks are calculated per frame. The window starts
+maximized with the normal window frame and taskbar, and can be resized.
+The logical 1600×800 canvas preserves its proportions; black bars may appear.
+The match view shows the map, objectives, players, health, armor, weapons,
+vision, shots, explosions, score, timer, roster, kill feed, and chat. Tournament
+standings and progress appear on the right. Camera zoom does not scale the
+top bar or sidebar.
 
-Окно можно свободно растягивать: интерфейс рисуется на логическом холсте
-1600×800 и масштабируется с сохранением пропорций. В полноэкранном режиме
-по краям могут появляться чёрные полосы — это нормально.
+## Console mode
 
-Во время матча в интерфейсе видны город, стены, точки, бомба, боты с
-цветами сторон, здоровье и броня, оружие, конусы обзора, трассеры, взрывы,
-счёт, таймер, состав команд, kill feed и чат ботов. В турнире справа
-показывается таблица и прогресс. Верхняя панель и боковая колонка не
-масштабируются камерой и всегда остаются чёткими.
-
-## Консольный режим
-
-Интерфейс не обязателен: матчи и турниры можно считать в консоли. Это
-удобно для отладки ботов и CI.
+The GUI is optional; console modes are useful for bot debugging and CI.
 
 ```bash
-# Кто загрузился
 python main.py --list-bots
-
-# Один матч; отчёт сохраняется в reports/
 python main.py --match my_bot ak_bot --size 5 --seed 42
-
-# Турнир всех загрузившихся команд
 python main.py --tournament
-
-# Турнир выбранного состава
 python main.py --tournament --teams my_bot,ak_bot,awp_bot --size 3
-
-# Общая Elo-лестница всех пар выбранных ботов
 python main.py --bench-ladder random_bot greedy_bot turtle_bot rusher_bot --seed 42
 ```
 
-Параметры:
-
-| Флаг | Значение |
+| Flag | Meaning |
 |---|---|
-| `--list-bots` | показать команды и ошибки загрузки |
-| `--match A B` | посчитать один матч |
-| `--stuck-report [PATH]` | отчёт о попытках движения без прогресса для `--match` |
-| `--trace PATH` | JSONL-журнал наблюдений и ответов ботов для `--match` |
-| `--verify-trace PATH` | повторить записанный матч и проверить наблюдения и итог |
-| `--tournament` | провести круговой турнир |
-| `--tournament-maps PATH` | JSON-пул карт для pick/ban в турнире или GUI |
-| `--teams A,B,C` | состав турнира через запятую |
-| `--size 3\|5` | ботов в команде |
-| `--seed N` | фиксированный seed для воспроизводимости |
-| `--legacy-info` | прежняя модель информации для GUI, матча или турнира |
-| `--mode bomb\|hostage\|vip` | бомба (по умолчанию), спасение заложника или сопровождение VIP |
-| `--site-policy all\|random` | все точки или одна случайная в каждом раунде режима бомбы |
-| `--team-separation` | включить мягкое расталкивание союзников |
-| `--bench A B` | сравнить команды в обычных матчах, меняя стороны |
-| `--bench-ladder A B ...` | сравнить все пары выбранных команд и построить общую Elo-лестницу |
-| `--bench-seeds N` | количество seed для бенчмарка (по умолчанию 20) |
-| `--bench-scenarios PATH` | внешний JSON-набор карт и стартовых позиций для бенчмарка |
-| `--bench-suite` | встроенные ситуации duel, eco, post-plant, retake, execute, fake, 1v2 и 3v5 |
+| `--list-bots` | List teams and loading errors |
+| `--match A B` | Run one match |
+| `--stuck-report [PATH]` | Report movement attempts without progress for `--match` |
+| `--trace PATH` | Save JSONL observations and bot responses for `--match` |
+| `--verify-trace PATH` | Replay a trace and verify observations and result |
+| `--tournament` | Run a round-robin tournament |
+| `--tournament-maps PATH` | JSON map pool for tournament or GUI pick/ban |
+| `--teams A,B,C` | Select tournament teams |
+| `--size 3\|5` | Bots per team |
+| `--seed N` | Fixed seed |
+| `--legacy-info` | Use the previous information model in GUI, match, or tournament |
+| `--mode bomb\|hostage\|vip` | Bomb (default), hostage rescue, or VIP escort |
+| `--site-policy all\|random` | All bombsites or one random active site each round |
+| `--team-separation` | Enable gentle separation of overlapping teammates |
+| `--bench A B` | Compare teams in regular matches, swapping sides |
+| `--bench-ladder A B ...` | Compare every selected pair and build a shared Elo ladder |
+| `--bench-seeds N` | Number of seeds (default 20) |
+| `--bench-scenarios PATH` | External JSON scenario set |
+| `--bench-suite` | Built-in duel, eco, post-plant, retake, execute, fake, 1v2, and 3v5 situations |
 
-Консольные режимы всегда считаются «мгновенно», без задержек. После матча
-печатается таблица раундов и путь к отчёту; после турнира — итоговая
-таблица, путь к протоколу и победитель.
-С `--tournament --tournament-maps PATH` или `--tournament-maps PATH` для
-GUI перед каждым матчем капитаны поочерёдно исключают карты до одной.
-Пул использует тот же формат, что `--bench-scenarios`, включая составы и
-снаряжение сценариев. Если бот не реализует `map_veto`, карта исключается
-псевдослучайно по seed; ошибки, таймауты и неверный выбор приводят к
-техническому поражению. Ход выбора, источник решений и SHA-256 выбранного
-сценария записываются в протокол. Контракт метода — в `BOT_API_DOCS.md`.
-`--team-separation` действует в GUI, матчах, турнирах и бенчмарках;
-по умолчанию прежняя физика сохранена. Пересекающиеся союзники раздвигаются
-со скоростью не более 40 px/с на игрока, не проходя сквозь стены или огонь.
-Вынужденное перемещение прерывает закладку и разминирование.
-При `--match A B --stuck-report` дополнительно создаётся
-`reports/stuck_report.md`; можно указать другой путь после флага.
-Существующий файл не перезаписывается. Эпизод — команда движения без
-заметного перемещения (менее 0,05 px за тик) продолжительностью не менее
-0,6 секунды. Отчёт не делает выводов о причине.
-`--trace PATH` создаёт новый JSONL-файл и не перезаписывает существующий.
-Заголовок версии 1 содержит параметры матча и начальную карту; пары записей
-`call`/`return` содержат наблюдение бота, его ответ и состояние после вызова.
-Записи `world` содержат начальное состояние и состояние объектов мира после
-каждого тика, включая RNG и знания игроков; память ботов и вычисляемые кэши
-не записываются. Последняя запись `result` содержит итог и ошибки.
-`--verify-trace PATH` повторяет симуляцию без исходных ботов, проверяя
-снимки мира, каждое наблюдение, порядок вызовов и итог. Нужны
-те же версия движка и настройки. Ошибки и таймауты во время вызовов и при
-создании ботов воспроизводятся по сохранённому состоянию; поздний таймаут
-за пределами вызова может не воспроизвестись. Прерванный журнал не содержит
-`result`; ответы ботов должны допускать сериализацию в JSON.
-Например, `python main.py --match my_bot ak_bot --mode hostage` запускает
-спасение заложника без GUI; `python main.py --mode hostage` открывает GUI
-с этим режимом для матчей и турниров. В режиме `hostage` CT сопровождают
-заложника из первой точки карты в зону у спавна CT; T выигрывают при
-истечении времени. Действие бота и ограничения видимости описаны в
-`BOT_API_DOCS.md`.
-В `--mode vip` команда T сопровождает выбранного игрока VIP к первой точке
-карты; CT выигрывают при гибели VIP или истечении времени.
+Console matches run without playback delays. Results and report/protocol paths
+are printed when they finish.
 
-Например, `python main.py --bench my_bot ak_bot --seed 42` проводит по два
-матча на каждом из 20 seed и сохраняет JSON-отчёт. Для win rate указан
-95%-интервал bootstrap по парам матчей одного seed.
-Встроенные соперники `greedy_bot` и `turtle_bot` дают простые ориентиры:
-первый преследует видимого противника, второй занимает и удерживает позицию.
-`scripted_strong_bot` координирует выбор точки в атаке, распределяет защиту
-и сообщает о контактах. Название не означает заранее подтверждённого уровня
-силы: его нужно оценивать отдельным бенчмарком.
-Для одного seed доверительный интервал не вычисляется.
-Для каждой пары команд и сценария Elo начинается с 1500 и пересчитывается
-после каждого матча по стандартной формуле с K=32, включая одиночные
-технические поражения. Двойные технические поражения не оцениваются.
-`elo_initial`, `elo_k`, `elo_matches`, итоговый `summary[команда].elo` и
-рейтинг до/после каждого матча записываются в отчёт. Рейтинги разных запусков
-и сценариев независимы; порядок матчей влияет на результат.
-`--bench-ladder` запускает обычный бенчмарк для каждой пары в порядке
-указанных команд и ведёт отдельный общий рейтинг: `ratings` содержит итог,
-`pairings` — полные отчёты пар, `ladder_elo` — общий рейтинг до и после
-каждого матча. Парные `elo` при этом остаются независимыми. На лестницу
-действуют те же правила технических поражений; порядок команд влияет на Elo.
-С `--bench-suite` или `--bench-scenarios PATH` строится отдельная лестница
-для каждого сценария; рейтинги между сценариями не объединяются.
-Обычные `win_rate` и результаты матчей включают технические поражения.
-Для оценки игры отдельно выводятся `clean_seed_pairs`, `clean_matches`,
-`clean_win_rate` и `clean_win_rate_ci95`: вся пара одного seed исключается,
-если хотя бы в одном из двух матчей были ошибка, таймаут или техническое
-поражение. При отсутствии чистых пар показатель равен `null`.
-Задержка решений измеряется в реальном времени только для вызовов `update`,
-включая ошибки и таймауты: в каждом матче записаны `decisions` по командам
-(`calls`, `duration_ms`), а в сводке — `decision_calls`,
-`decision_duration_ms` и взвешенная по числу вызовов `decision_mean_ms`.
-При отсутствии вызовов среднее равно `null`; результат зависит от нагрузки ОС.
-`round_wins` — сумма выигранных раундов, `spending_per_round_win` — все
-успешные расходы команды, делённые на это число; `grenades_per_round_win` —
-все совершённые броски гранат, делённые на него. Они включают незавершённые
-из-за технического поражения матчи и равны `null` при отсутствии побед в
-раундах. Эти показатели не утверждают, что расходы или броски вызвали победу.
-`planted_rounds` — завершённые раунды команды в атаке, в которых бомба была
-заложена; `planted_round_wins` — победы атакующих в них,
-`plant_conversion` — отношение побед к таким раундам или `null`, если их
-нет. Сценарии, начинающиеся с установленной бомбы, также учитываются;
-незавершённые из-за технического поражения раунды исключены.
-`rounds_with_contact` и `first_contact_mean_seconds` описывают первый вызов
-`update`, в котором хотя бы один живой бот команды лично увидел противника.
-Время измеряется от начала боевой фазы в симулируемых секундах. Среднее
-считается только по завершённым раундам с таким наблюдением; если их нет,
-оно равно `null`. Слух и сообщения союзников не считаются зрительным контактом.
-В `matches[].heatmaps` для каждой команды записаны тройки
-`[столбец, строка, число наблюдений]` сетки 40×24. Одна живая фигура
-даёт одно наблюдение за тик боевой фазы после движения и гранат. Учитываются
-и незавершённые раунды до технического поражения. `position_samples` —
-сумма наблюдений, `visited_zone_match_total` — сумма числа разных клеток
-по матчам, `map_coverage_fraction_mean` — средняя доля из всех 960 клеток
-карты, включая стены. Параметры сетки и длительность тика находятся в
-поле `heatmap` отчёта.
-Разменом считается убийство противника, который в том же раунде не более
-5 симулируемых секунд назад убил союзника убийцы; расстояние и намерения не
-оцениваются. `trade_kills` и `trade_deaths` учитывают соответственно
-убийства и смерти команды в таких ответных убийствах, `trade_ratio` — их
-отношение или `null` при нуле смертей. Эти счётчики включают события до
-технического поражения; окно указано в `trade_window_seconds`.
-`radio_attempted`, `radio_accepted`, `radio_rejected` и `radio_types`
-считают попытки и принятые сообщения по типам, включая сообщения до
-технического поражения; принятие не доказывает доставку или использование.
-`information_use_ratio` и `decision_quality` равны `null`: действия бота
-сами по себе не доказывают, какая информация повлияла на решение или какое
-решение было оптимальным.
-В `matches[].economy_history` для каждого начатого раунда приведены стороны,
-имена игроков и их деньги до и после закупки (`before_buy`, `after_buy`), а
-также до и после наград (`before_award`, `after_award`). Массивы денег
-следуют порядку игроков соответствующей команды. При техническом поражении
-незавершённого раунда отсутствующие снимки наград имеют значение `null`.
-`matches[].bot_failures` содержит сведения об ошибках загрузки, создания,
-настройки и вызова ботов: команду, игрока, метод и сообщение. Для ошибок
-во время матча записываются раунд, тик и время симуляции; до начала матча
-эти поля равны `null`. Если метод позднего таймаута неизвестен, он равен
-`null`. Подробности исключений могут включать трассировку.
+With `--tournament-maps PATH`, captains alternately ban maps until one remains.
+The pool has the same format as `--bench-scenarios`, including lineups and
+loadouts. A bot without `map_veto` chooses a ban pseudorandomly using the seed;
+an error, timeout, or invalid choice causes a technical loss. The protocol
+records the choices, their source, and the selected scenario's SHA-256. See
+[BOT_API_DOCS.md](BOT_API_DOCS.md) for the bot contract.
 
-Внешний набор передаётся через `--bench-scenarios C:\path\scenarios.json`.
-Команда `python main.py --bench my_bot ak_bot --bench-suite --seed 42`
-запускает восемь встроенных ситуаций и сохраняет отдельный результат каждой.
-`duel` — 1v1 рядом с A; `eco` — пистолеты без брони и закупки;
-`post_plant` — бомба на A с 20 секундами и составом 3v3; `retake` — та же ситуация 2v3;
-`execute` — атака и защита 3v3 у A; `fake` — составы 3v3 разделены между A и B,
-оставляя обе точки доступными. Сценарий `fake` не навязывает и не оценивает
-намерение обмануть: действия и выбор точки остаются за ботами.
-`1v2` и `3v5` — асимметричные составы на обычных спавнах. Это полные матчи
-с повторением стартовых условий каждого раунда; размеры команд при смене
-сторон сохраняются. Набор требует режим бомбы с `--site-policy all`.
-Каждый сценарий запускает обычные полные матчи на заданной карте.
-Формат JSON: объект с `format_version: 1` и непустым массивом `scenarios`.
-Каждый элемент содержит уникальное `name`, сетку `tiles` 24×40 (0 —
-проход, 1 — стена, 2 — простреливаемая стена), массивы координат
-`attack_spawns` и `defense_spawns`, а также точки `sites` с полями
-`name` (уникальная заглавная латинская буква), `pos: [x, y]`, `radius`.
-Обязательны точки A и B; можно добавить C и другие. Координаты в пикселях,
-размер тайла — 32; точек спавна каждой стороны должно хватать на команду.
-Набор проверяется до запуска матчей, а в отчёт для каждого сценария
-записывается SHA-256 его содержимого.
-Необязательные `levels` (сетка 24×40 из 0 и 1) и `ladders` (массив
-`{"id": "stairs", "lower": [c, r], "upper": [c, r]}`) задают высоты и
-соседние клетки лестниц. `levels` отмечает клетки с верхним этажом; под ними
-остаётся нижний. Верхний этаж нельзя покинуть обычным движением; у площадки
-применяется `{"climb": "stairs"}`. Необязательные `attack_spawn_levels` и
-`defense_spawn_levels` задают уровень каждого спавна (по умолчанию 0).
-У каждой точки сценария необязательный `level` (0 или 1, по умолчанию 0).
-Сетка `nav` относится к своему уровню; `Navigator.action` строит маршрут
-между этажами. Нож, подбор предметов и взаимодействия с целями требуют
-одного этажа. Дверь управляется с указанного в сценарии уровня (по
-умолчанию 0), а закрытая дверь перекрывает проекцию обоих этажей.
-В интерфейсе верхние площадки подсвечены, лестницы выделены жёлтым,
-у игроков показан номер этажа. При наложении игроков разных этажей
-верхний значок смещается и соединяется линией с настоящей позицией.
-Данные сохраняются в реплеях.
-Сценарий может добавить стреляемую опору в `covers`:
-`{"id": "pillar", "cell": [21, 2], "material": "support", "collapse_cells": [[22, 2]]}`.
-После разрушения опоры перечисленные клетки перекрываются завалом на обоих
-этажах до нового раунда; игроки, пересекающие эти клетки, погибают. Бомба,
-оружие и заложник перемещаются на ближайшую геометрически свободную клетку
-своего этажа. Клетки обвала не могут пересекать зоны установки бомбы или
-другие динамические объекты; на каждом существующем этаже должна оставаться
-свободная клетка даже после всех возможных обвалов. В честном режиме сведения
-о завале, как и изменённая навигация, появляются только после наблюдения.
-Необязательное `team_sizes: {"attack": 3, "defense": 5}` задаёт
-разные размеры составов (от 1 до 5) вместо `--size`. Числа относятся к
-начальным сторонам: при смене сторон составы остаются с командами, а в
-парном матче преимущество получает другая команда. Обе стороны карты
-должны иметь достаточно спавнов для большей команды. В отчёте фактические
-начальные размеры записаны в `initial_side_sizes`.
-Для ситуаций post-plant и retake можно добавить
-`"planted_bomb": {"site": "A", "pos": [x, y], "timer": 20}`:
-каждый раунд начинается с уже заложенной бомбы, без награды за закладку;
-таймер запускается после закупки. Позиция должна находиться внутри точки и
-быть доступной игроку, таймер — больше нуля и не больше обычного.
-Поддерживаются только `--mode bomb --site-policy all`; спавны и размеры
-команд задаются полями сценария.
-`loadouts` задаёт фиксированное снаряжение по сторонам на каждый раунд,
-например `{"attack": {"weapon": "glock", "ammo": 3, "reserve": 2,
-"armor": 0, "helmet": false, "money": 0, "defuse_kit": false},
-"defense": {"weapon": "p250", "ammo": 5, "reserve": 1, "armor": 0,
-"helmet": false, "money": 0, "defuse_kit": false}}`. Нужны все поля обеих
-сторон; числа ограничены характеристиками оружия и игры. Гранат нет,
-закупка отключена, но поднятие оружия и награды работают обычно. После
-смены сторон выдаётся снаряжение новой стороны. Без `loadouts` экономика
-матча не меняется.
-Необязательное поле `doors` — массив объектов вида
-`{"id": "door_1", "cell": [21, 2], "state": "closed"}`. Координаты
-заданы столбцом и строкой сетки; дверь должна находиться на пустом тайле.
-Состояние может быть `open` (по умолчанию) или `closed`. Двери независимы
-в каждом матче и возвращаются в начальное состояние в начале раунда.
-Необязательное поле `kind` принимает `door` (по умолчанию) или `window`:
-закрытое окно пропускает обзор и пули, но блокирует движение.
-Необязательный массив `covers` описывает разрушаемые укрытия, например
-`{"id": "crate", "cell": [21, 2], "material": "wood"}`; материалы —
-`wood`, `plaster`, `barrel`, `gas` и `alarm`. Бочки и баллоны взрываются,
-сигнализации создают звук. Идентификаторы и клетки всех дверей, окон и
-объектов должны быть уникальными. Объекты восстанавливаются в начале раунда.
-`--site-policy random` воспроизводимо выбирает одну активную точку на
-каждый раунд режима бомбы; список выбранных точек сохраняется в результатах.
+`--team-separation` is available in the GUI, matches, tournaments, and
+benchmarks; it is off by default. Overlapping teammates move apart at up to
+40 px/s per player without crossing walls or fire. Forced movement interrupts
+planting and defusing.
 
-Например, сохранить стандартную карту как внешний сценарий можно так:
+`--match A B --stuck-report [PATH]` creates a new report, by default
+`reports/stuck_report.md`; it does not overwrite existing files. An episode
+is a movement command with less than 0.05 px progress per tick for at least
+0.6 seconds. The report does not infer a cause.
+
+`--trace PATH` creates a new JSONL file and does not overwrite one. Its version
+1 header contains match parameters and the initial map. `call`/`return` pairs
+record bot observations, replies, and state after the call. `world` records
+the initial world and every tick, including RNG and player knowledge; bot
+memory and derived caches are not saved. The final `result` contains the
+outcome and errors. `--verify-trace PATH` replays without the original bots
+and checks world snapshots, observations, call order, and result, using the
+same engine version and settings. Creation errors and errors/timeouts during
+calls are replayed; a late asynchronous timeout outside a call might not be.
+Interrupted traces lack `result`; bot responses must be JSON serializable.
+
+In `--mode hostage`, CT escorts a hostage from the first site to the CT spawn
+zone; T wins on timeout. In `--mode vip`, T escorts the selected VIP to the
+first site; CT wins if the VIP dies or time expires. These modes work both
+headlessly and in the GUI. Bot actions and visibility are documented in
+[BOT_API_DOCS.md](BOT_API_DOCS.md).
+
+For example, `python main.py --match my_bot ak_bot --mode hostage` runs a
+headless hostage match; `python main.py --mode hostage` opens the GUI in
+that mode.
+
+## Benchmark and telemetry
+
+For example, `python main.py --bench my_bot ak_bot --seed 42` runs two matches
+per seed for 20 seeds and saves a JSON report. Win rate includes a 95%
+bootstrap interval over seed pairs; an interval is not calculated for one
+seed. `greedy_bot` pursues visible opponents, `turtle_bot` holds a position,
+and `scripted_strong_bot` coordinates attack sites, distributes defense, and
+reports contacts. Its name is not proof of strength: measure it separately.
+
+Each pair and scenario starts at Elo 1500 and updates after each match with
+K=32, including single technical losses but excluding double forfeits. The
+report stores `elo_initial`, `elo_k`, `elo_matches`, `summary[team].elo`,
+and ratings before and after each match. Runs and scenarios are independent;
+match order affects Elo. `--bench-ladder` also maintains shared ratings across
+the selected pairs: `ratings` gives final values, `pairings` contains pair
+reports, and `ladder_elo` contains before/after values. Team order affects
+this ladder. With a scenario suite or external set, each scenario has a
+separate ladder.
+
+Ordinary win rates and results include technical losses. `clean_seed_pairs`,
+`clean_matches`, `clean_win_rate`, and `clean_win_rate_ci95` exclude an
+entire seed pair if either match has an error, timeout, or technical loss.
+The rate is `null` if no clean pair exists.
+
+The JSON report defines:
+
+- `decisions` per team: `calls` and `duration_ms` for `update` calls, including
+  errors and timeouts. `decision_calls`, `decision_duration_ms`, and the
+  call-weighted `decision_mean_ms` summarize them. The mean is `null` when
+  there are no calls and depends on operating-system load.
+- `round_wins`, `spending_per_round_win`, and `grenades_per_round_win`: total
+  round wins, all successful spending per win, and all grenade throws per
+  win. They include incomplete matches and are `null` when there are no
+  wins; they do not prove that spending or throws caused a victory.
+- `planted_rounds`, `planted_round_wins`, and `plant_conversion`: completed
+  attacking rounds with a plant, wins in those rounds, and their ratio.
+  Scenarios starting with a planted bomb count; unfinished rounds do not.
+  The ratio is `null` if there were no plants.
+- `rounds_with_contact` and `first_contact_mean_seconds`: the first `update`
+  in which a living bot personally sees an enemy, measured in simulated
+  seconds from the live phase. The mean covers completed rounds with contact
+  only and is `null` otherwise; hearing and radio are not visual contact.
+- `matches[].heatmaps`: per-team `[column, row, samples]` triples on a 40×24
+  grid. Each living player contributes once per live tick after movement and
+  grenades, including unfinished rounds up to a forfeit. `position_samples`
+  is the total, `visited_zone_match_total` sums unique cells per match, and
+  `map_coverage_fraction_mean` averages the fraction of all 960 cells,
+  including walls. Grid and tick parameters are in `heatmap`.
+- A trade is a kill of an enemy who killed the killer's teammate in the same
+  round within the previous five simulated seconds. Distance and intent are
+  not inferred. `trade_kills`, `trade_deaths`, and `trade_ratio` include events
+  before a forfeit; the ratio is `null` with no trade deaths. The window is
+  recorded in `trade_window_seconds`.
+- `radio_attempted`, `radio_accepted`, `radio_rejected`, and `radio_types`
+  count attempts and accepted messages, including before a forfeit. Acceptance
+  does not prove delivery or use.
+- `information_use_ratio` and `decision_quality` are `null`: an action alone
+  does not establish what information influenced it or which action was
+  optimal. Decision quality is deferred to a future release.
+- `matches[].economy_history` records side, player names, and money before and
+  after buying (`before_buy`, `after_buy`) and awards (`before_award`,
+  `after_award`) for each started round. Player order follows the team roster;
+  missing award snapshots after a forfeit are `null`.
+- `matches[].bot_failures` records the team, player, method, and message for
+  loading, construction, setup, and call failures. Round, tick, and simulated
+  time are `null` before a match; the method is `null` if a late timeout's
+  method is unknown. Exception details may include a traceback.
+
+## Scenarios and maps
+
+Use `--bench-scenarios C:\path\scenarios.json` for an external set, or
+`python main.py --bench my_bot ak_bot --bench-suite --seed 42` for eight
+built-in situations:
+
+- `duel`: 1v1 near A; `eco`: pistols, no armor or buying.
+- `post_plant`: bomb on A with 20 seconds, 3v3; `retake`: the same at 2v3.
+- `execute`: 3v3 attacking and defending near A; `fake`: 3v3 split between
+  A and B, with both sites available. `fake` neither forces nor scores intent.
+- `1v2` and `3v5`: asymmetric lineups at standard spawns.
+
+Each is a full match with the initial conditions repeated every round; team
+sizes remain with teams after side switches. The suite requires bomb mode and
+`--site-policy all`.
+
+The JSON is an object with `format_version: 1` and a nonempty `scenarios`
+array. Each scenario has a unique `name`, 24×40 `tiles` (0 floor, 1 wall,
+2 penetrable wall), `attack_spawns` and `defense_spawns` coordinate arrays,
+and `sites` containing unique uppercase Latin `name`, `pos: [x, y]`, and
+`radius`. A and B are required; additional sites are allowed. Positions are
+pixels and each tile is 32 px. Each side needs enough spawn points for its
+team. Scenarios are validated before play and each report includes a SHA-256.
+
+Optional scenario fields:
+
+- `levels`: a 24×40 grid of 0/1 indicating upper-floor surfaces; the lower
+  floor remains underneath. `ladders` contains entries such as
+  `{"id":"stairs","lower":[c,r],"upper":[c,r]}`. Ordinary movement cannot
+  leave the upper floor; use `{"climb":"stairs"}` at a landing.
+  `attack_spawn_levels` and `defense_spawn_levels` specify each spawn's
+  floor; site `level` is 0 or 1. All default to 0. `nav` is for the bot's
+  floor, and `Navigator.action` routes between floors. Knife, pickup, and
+  objective interactions require the same floor. Doors are controlled from
+  their specified floor (default 0); closed doors block both floors in
+  projection. Upper platforms, ladders, and player floor numbers are shown in
+  the GUI; overlapping upper-floor players are offset and connected to their
+  actual position. Replay files preserve these details.
+- `covers`, for example `{"id":"pillar","cell":[21,2],"material":"support",
+  "collapse_cells":[[22,2]]}`: destroying a support blocks the listed cells
+  on both floors until the next round and kills players intersecting them.
+  Bombs, weapons, and hostages move to the nearest geometrically free cell on
+  the same floor. Collapse cells cannot overlap bombsites or other dynamic
+  objects; a free cell must remain on each existing floor after all possible
+  collapses. Under honest information, rubble and navigation changes are
+  disclosed only after observation.
+- `team_sizes: {"attack":3,"defense":5}` overrides `--size` with 1–5 players
+  per initial side. Sizes stay with teams after switching sides and the
+  paired match swaps the advantage. Both spawn lists must accommodate the
+  larger team. Actual sizes appear in `initial_side_sizes`.
+- `planted_bomb: {"site":"A","pos":[x,y],"timer":20}` starts every round
+  with a planted bomb and no planting reward; its timer starts after buying.
+  Its position must be reachable and inside the site; the timer must be
+  positive and no longer than normal. Only bomb mode with all sites is
+  supported.
+- `loadouts` fixes a weapon, ammo, reserve, armor, helmet, money, and defuse
+  kit for each side, for example `{"attack":{"weapon":"glock","ammo":3,
+  "reserve":2,"armor":0,"helmet":false,"money":0,"defuse_kit":false},
+  "defense":{"weapon":"p250","ammo":5,"reserve":1,"armor":0,
+  "helmet":false,"money":0,"defuse_kit":false}}`. Both sides need every
+  field, within the game's limits. There are no grenades or purchases;
+  pickups and rewards still work. Loadouts follow sides after a switch.
+  Without them, the regular economy applies.
+- `doors`, for example `{"id":"door_1","cell":[21,2],"state":"closed"}`:
+  the cell must be empty; state is `open` (default) or `closed`. Optional
+  `kind` is `door` (default) or `window`; a closed window allows sight and
+  bullets but blocks movement. Doors reset each round and are match-local.
+- Other `covers` include `{"id":"crate","cell":[21,2],"material":"wood"}`;
+  supported materials are `wood`, `plaster`, `barrel`, `gas`, and `alarm`.
+  Barrels and gas cylinders explode; alarms make noise. IDs and cells for
+  dynamic objects must be unique; objects reset each round.
+
+`--site-policy random` reproducibly picks one active bombsite per round and
+records it in the results. To save the standard map as an external scenario:
 
 ```python
 import json
@@ -362,10 +329,9 @@ Path("scenarios.json").write_text(json.dumps({
 }), encoding="utf-8")
 ```
 
-## Свои боты
+## Your own bots
 
-Каждый `.py`-файл в `bots/` — отдельная команда. Имя команды равно имени
-файла. Минимальный бот:
+Each `.py` file in `bots/` is a team named after the file. A minimal bot:
 
 ```python
 from engine import bot_api as api
@@ -379,121 +345,75 @@ class Bot:
         return {"aim": enemy["pos"], "shoot": True}
 ```
 
-Полное руководство: **[BOT_API_DOCS.md](BOT_API_DOCS.md)**. В нём описаны
-жизненный цикл, все поля `state`, все действия, вспомогательные функции,
-экономика, оружие, гранаты, рецепты и ограничения. Готовый прокомментированный
-каркас — `bots/template_bot.py` (загрузчик его игнорирует, потому что имя
-начинается с `template`).
+See [BOT_API_DOCS.md](BOT_API_DOCS.md) for lifecycle, observations, actions,
+helpers, economy, weapons, grenades, recipes, and limitations. The commented
+`bots/template_bot.py` is excluded by the loader. Add a bot file alongside
+the bundled teams to use it in the menu and tournaments.
 
-В комплекте — команды-участники в `bots/`; каждая написана своей моделью
-и играет по общему API. Добавьте свой файл рядом, и он появится в меню и
-турнире. Готовый прокомментированный каркас — `bots/template_bot.py`
-(загрузчик его игнорирует, потому что имя начинается с `template`).
+`update` runs roughly 20 times per second with a 50 ms limit per decision;
+`setup`, `buy_intent`, `on_round_start`, and `buy` have a one-second limit.
+An import, constructor, or method error or a timeout by any instance causes
+its team to forfeit; the cause is logged and reported. If both teams fail on
+loading or in the same tick, both lose and receive zero points; the round
+score remains as it was. Empty actions and weak play are not errors. Bots are
+not isolated from the engine: run trusted code only.
 
-### Ошибки и ограничения ботов
+## Structure and tests
 
-- `update` вызывается примерно 20 раз в секунду; лимит — 50 мс на решение.
-- `setup`, `buy_intent`, `on_round_start` и `buy` — до 1 секунды.
-- Ошибка импорта, конструктора или метода либо таймаут любого экземпляра
-  означает техническое поражение команды; причина записывается в лог и отчёт.
-- Если обе команды отказали при загрузке или в одном тике, каждая получает
-  поражение и ноль очков. Счёт раундов сохраняется как был на момент отказа.
-- Пустые действия и слабая игра ошибкой не считаются.
-- Боты не изолированы от движка; запускайте только доверенный код.
-
-## Структура проекта
-
-```
-TopDownTactics/
-├── main.py                 # точка входа: GUI и консольные режимы
-├── requirements.txt        # pygame-ce
-├── BOT_API_DOCS.md         # документация для авторов ботов
-├── PLAN.md                 # план развития: тактика, информация, бенчмарк
-├── README.md
-├── engine/                 # чистая симуляция без pygame
-│   ├── config.py           # баланс, таймеры, экономика, лимиты ботов
-│   ├── geometry.py         # векторы, пересечения, углы
-│   ├── map.py              # карта, стены, точки, LOS, дым, навигация
-│   ├── physics.py          # движение и коллизии
-│   ├── weapons.py          # оружие, броня, гранаты
-│   ├── entities.py         # игрок, бомба, граната
-│   ├── combat.py           # хитскан, урон, гранаты, взрыв бомбы
-│   ├── economy.py          # покупки и награды
-│   ├── round.py            # фазы, бомба, условия победы
-│   ├── state.py            # наблюдение бота (туман войны, память, звук)
-│   ├── sandbox.py          # таймауты, ошибки, лог ботов
-│   ├── loader.py           # поиск и создание ботов
-│   ├── bot_api.py          # публичное API для ботов
-│   ├── match.py            # матч: раунды, боты, счёт
-│   └── tournament.py       # round-robin, таблица, протокол
-├── ui/
-│   ├── app.py              # меню, ввод, окно, камера, фиксированный цикл
-│   ├── city.py             # статическая отрисовка Вероны: крыши, улицы, декор
-│   └── renderer.py         # отрисовка матча и турнира, HUD, зум
-├── bots/                   # свои команды (имя файла = имя команды)
-│   ├── template_bot.py     # каркас с комментариями (не участвует)
-│   └── ...                 # боты моделей и ваши команды
-├── tests/                  # unittest: 160 тестов
-├── logs/                   # bot_errors.log (создаётся при ошибке)
-└── reports/                # отчёты матчей и протоколы турниров
+```text
+main.py          GUI and console entry point
+engine/          simulation, map, physics, combat, economy, bots, tournament
+ui/              interface, renderer, city graphics, translations, assets
+bots/            bundled and user bot teams
+tests/           unittest suite
+logs/            bot error log
+reports/         match, benchmark, and tournament reports
+BOT_API_DOCS.md  bot API documentation
+PLAN.md          development plan
 ```
 
-`engine` не импортирует `pygame`: симуляцию можно запускать на сервере без
-экрана. `ui` — только ввод и отрисовка. Один тик симуляции — всегда
-`1/60` секунды; скорость 1×/2×/5×/мгновенно означает лишь, сколько тиков
-посчитать за кадр. Городская графика не влияет на коллизии, рейкасты и
-координаты точек: тайлы карты остаются прежними.
+The `engine/` modules are `config.py` (balance and limits), `geometry.py`
+(vectors and intersections), `map.py` (map, sight, smoke and navigation),
+`physics.py` (movement and collisions), `weapons.py`, `entities.py`,
+`combat.py`, `economy.py`, `round.py`, `state.py` (bot observations),
+`sandbox.py` (timeouts, errors and logs, not isolation), `loader.py`,
+`bot_api.py`, `match.py`, and `tournament.py`. In `ui/`, `app.py` handles
+menus and input, `city.py` draws Verona, and `renderer.py` draws the match,
+tournament, HUD and camera.
 
-## Тесты
+`engine` does not import `pygame`; the simulation can run without a display.
+The UI handles input and rendering only. One tick is always 1/60 second, and
+city decoration does not affect collision, raycasts, or objective positions.
+Randomness comes from `random.Random(seed)` in the match; bots receive a seed
+in `setup` and should use their own seeded RNG. Equal seeds and actions yield
+the same match. Tournament match seeds are `seed + index * 7919`.
 
 ```bash
 python -m unittest discover -s tests -t .
 ```
 
-Покрыты геометрия и рейкасты, связность карты, физика и антизастревание,
-урон и броня, прострел стен, гранаты, экономика, правила бомбы и раунда,
-смена сторон и ничья, загрузка ботов, обработка ошибок и таймаутов,
-расписание round-robin, таблица и протокол, детерминированность, API
-поиска пути и математика разброса.
+The suite covers geometry, visibility, navigation, physics, combat, grenades,
+economy, rounds, bot loading and failures, tournaments, determinism, the bot
+API, and UI. UI tests require `pygame-ce`; a dummy SDL video driver can be
+used in headless environments.
 
-Тесты не требуют pygame и выполняются за пару секунд.
+## Reports and troubleshooting
 
-## Архитектура и детерминизм
+- `reports/match_YYYYmmdd_HHMMSS.txt`: console match results and rounds.
+- `reports/tournament_YYYYmmdd_HHMMSS.txt`: fixtures, standings, rules, and
+  winner; saved automatically after the final or via `P` in the interface.
+- `logs/bot_errors.log`: bot import, constructor, method, and timeout errors;
+  created when needed.
 
-- Симуляция и рендер разделены. `Match.tick()` не знает о времени и FPS.
-- Все случайные числа идут из `random.Random(seed)` матча; боты получают
-  seed в `setup` и должны использовать свой `random.Random`, если хотят
-  воспроизводимости.
-- Один и тот же seed и одинаковые действия дают одинаковый матч — это
-  проверяется тестом.
-- Турнир использует seed матча `seed + index * 7919`, поэтому разные пары
-  играют разные игры, а весь турнир воспроизводим.
-- Боты вызываются в потоке симуляции (быстро и без копирования состояния);
-  сторожевой поток прерывает зависший Python-код. Ошибки ловятся вокруг
-  всех точек вызова; сбой бота завершает матч техническим поражением команды.
-
-## Отчёты и логи
-
-- `reports/match_YYYYmmdd_HHMMSS.txt` — результат консольного матча и
-  таблица раундов.
-- `reports/tournament_YYYYmmdd_HHMMSS.txt` — протокол турнира: все матчи,
-  итоговая таблица, правила начисления и победитель. Сохраняется
-  автоматически после финала; в интерфейсе можно сохранить повторно по `P`.
-- `logs/bot_errors.log` — ошибки импорта, конструктора и методов ботов,
-  таймауты. Файл создаётся по мере необходимости.
-
-## Возможные проблемы
-
-| Проблема | Решение |
+| Problem | Solution |
 |---|---|
-| `ModuleNotFoundError: pygame` | `pip install -r requirements.txt` (это pygame-ce) |
-| «Загружено команд: 0/1» | Положите минимум два `.py` с классом `Bot` в `bots/` |
-| Русский текст в консоли Windows отображается некорректно | Используйте Windows Terminal или `chcp 65001`; в GUI шрифты подобраны автоматически |
-| Техническое поражение | Проверьте `logs/bot_errors.log`: ошибка загрузки, метода или таймаут |
-| Матч воспроизводится не одинаково | Бот использует глобальный `random` или реальное время; перейдите на seed из `setup` |
-| Окно не помещается на экран | Нажмите `F11` (полный экран) или растяните окно — интерфейс масштабируется сам |
+| `ModuleNotFoundError: pygame` | Run `pip install -r requirements.txt`. |
+| Fewer than two teams loaded | Add at least two `.py` files with a `Bot` class to `bots/`. |
+| Text displays incorrectly in Windows console | Use Windows Terminal or `chcp 65001`. |
+| Technical loss | Check `logs/bot_errors.log` for a loading error, exception, or timeout. |
+| A match is not reproducible | Avoid global `random` and wall-clock time in bots; use the seed from `setup`. |
+| The window does not fit | Resize it or press `F11`; the interface scales automatically. |
+| Chinese/Japanese characters are missing | Install a suitable CJK system font and restart. |
 
----
-
-Проект учебный: движок, интерфейс, боты и тесты написаны на Python.
-Единственная внешняя зависимость — `pygame-ce`.
+This educational project is written in Python. Its only external runtime
+dependency is `pygame-ce`.

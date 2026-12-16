@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import random
 import time
+import warnings
 from typing import Callable, List, Optional, Sequence, Tuple
 
 import pygame
+from pygame._sdl2.video import Window
 
 from engine import config
 from engine.loader import TeamSpec, discover_bots
@@ -19,7 +21,7 @@ from engine.match import Match
 from engine.sandbox import BotTimeout
 from engine.scenarios import Scenario
 from engine.tournament import Tournament
-from ui import renderer
+from ui import flags, i18n, renderer
 from ui.renderer import (
     BAD,
     GOOD,
@@ -38,19 +40,25 @@ from ui.renderer import (
     ellipsize,
 )
 
+SPLASH_HOLD_MS = 2000
+SPLASH_FADE_MS = 750
+ASSETS_DIR = config.ROOT_DIR / "ui" / "assets"
+
 
 class App:
     def __init__(self, honest_info: bool = True, mode: str = "bomb",
                  site_policy: str = "all", team_separation: bool = False,
                  map_pool: Optional[Sequence[Scenario]] = None) -> None:
         pygame.init()
-        pygame.display.set_caption("Top-Down Tactics — Верона: боты против ботов")
+        self.language = i18n.load_language()
+        pygame.display.set_caption(self.tr("caption"))
         self.canvas = pygame.Surface((SCREEN_W, SCREEN_H))
         self.display = pygame.display.set_mode((SCREEN_W, SCREEN_H),
                                                pygame.RESIZABLE)
+        Window.from_display_module().maximize()
         self.screen = self.canvas
         self.clock = pygame.time.Clock()
-        self.renderer = Renderer()
+        self.renderer = Renderer(self.language)
         self.honest_info = bool(honest_info)
         self.mode = mode
         self.site_policy = site_policy
@@ -65,6 +73,7 @@ class App:
         self._pan_last = (0.0, 0.0)
         self.screen_name = "menu"
         self._buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
+        self._language_menu_open = False
 
         self.bots: List[TeamSpec] = []
         self.failed: List[TeamSpec] = []
@@ -82,8 +91,28 @@ class App:
         self.paused = False
         self._accumulator = 0.0
         self._background = self._build_background()
+        self._menu_background = self._load_menu_background()
+        self._splash_started: Optional[int] = None
+        self._splash_logo = self._load_splash_logo()
+        if self._splash_logo is not None:
+            self.screen_name = "splash"
+
+    def tr(self, key: str, **values: object) -> str:
+        return i18n.translate(self.language, key, **values)
 
     # ------------------------------------------------------------------
+    def _load_splash_logo(self) -> Optional[pygame.Surface]:
+        path = ASSETS_DIR / "logo.png"
+        try:
+            image = pygame.image.load(str(path)).convert_alpha()
+        except (OSError, pygame.error) as exc:
+            warnings.warn(f"Не удалось загрузить логотип {path}: {exc}", RuntimeWarning)
+            return None
+        width, height = image.get_size()
+        scale = min(SCREEN_W * 0.82 / width, SCREEN_H * 0.82 / height)
+        size = (max(1, round(width * scale)), max(1, round(height * scale)))
+        return pygame.transform.scale(image, size)
+
     def reload_bots(self) -> None:
         specs = discover_bots()
         self.bots = list(specs)
@@ -108,6 +137,21 @@ class App:
             pygame.draw.line(grid, (70, 90, 130, 10), (0, y), (SCREEN_W, y))
         surface.blit(grid, (0, 0))
         return surface
+
+    def _load_menu_background(self) -> Optional[pygame.Surface]:
+        path = ASSETS_DIR / "menu_background.jpg"
+        try:
+            image = pygame.image.load(str(path)).convert()
+        except (OSError, pygame.error) as exc:
+            warnings.warn(f"Не удалось загрузить фон меню {path}: {exc}", RuntimeWarning)
+            return None
+        width, height = image.get_size()
+        scale = max(SCREEN_W / width, SCREEN_H / height)
+        size = (max(SCREEN_W, round(width * scale)), max(SCREEN_H, round(height * scale)))
+        image = pygame.transform.smoothscale(image, size)
+        background = pygame.Surface((SCREEN_W, SCREEN_H))
+        background.blit(image, image.get_rect(center=(SCREEN_W // 2, SCREEN_H // 2)))
+        return background
 
     def _toast(self, text: str) -> None:
         self.notice = text
@@ -157,9 +201,9 @@ class App:
         draw_text(self.screen, self.renderer.fonts.body_bold, name,
                   (rect.x + 14, rect.y + 12), TEXT if enabled else TEXT_FAINT)
         if spec.load_error:
-            status, color = "ошибка загрузки", BAD
+            status, color = self.tr("load_error"), BAD
         else:
-            status, color = "готов", GOOD
+            status, color = self.tr("ready"), GOOD
         draw_text(self.screen, self.renderer.fonts.tiny, status,
                   (rect.right - 14, rect.y + 16), color, align="right")
         if marker:
@@ -186,7 +230,7 @@ class App:
         draw_text(self.screen, self.renderer.fonts.body_bold, name,
                   (rect.x + 42, rect.y + 10), TEXT)
         draw_text(self.screen, self.renderer.fonts.tiny,
-                  "готов" if spec.ok else "ошибка",
+                  self.tr("ready" if spec.ok else "error"),
                   (rect.right - 12, rect.y + 14), GOOD if spec.ok else BAD,
                   align="right")
 
@@ -198,74 +242,107 @@ class App:
                   shadow=True)
         draw_text(self.screen, self.renderer.fonts.body, subtitle, (62, 82), TEXT_DIM)
 
+    def _select_language(self, language: str) -> None:
+        try:
+            i18n.save_language(language)
+        except OSError as exc:
+            self._toast(self.tr("save_error", error=exc))
+            self._language_menu_open = False
+            return
+        self.renderer.set_language(language)
+        self.language = language
+        pygame.display.set_caption(self.tr("caption"))
+        self._language_menu_open = False
+        self._buttons = []
+
+    def _draw_language_selector(self) -> None:
+        button = pygame.Rect(SCREEN_W - 94, 20, 64, 40)
+        if self._language_menu_open:
+            self._buttons.append((pygame.Rect(0, 0, SCREEN_W, SCREEN_H),
+                                  lambda: setattr(self, "_language_menu_open", False)))
+        pygame.draw.rect(self.screen, (25, 28, 37), button, border_radius=6)
+        flags.draw_flag(self.screen, pygame.Rect(button.x + 8, button.y + 10, 32, 20),
+                        self.language)
+        draw_text(self.screen, self.renderer.fonts.small, "▼", (button.right - 10, button.y + 9),
+                  TEXT, align="right")
+        self._buttons.append((button, lambda: setattr(
+            self, "_language_menu_open", not self._language_menu_open)))
+        if not self._language_menu_open:
+            return
+        for index, (code, name) in enumerate(i18n.LANGUAGES.items()):
+            row = pygame.Rect(SCREEN_W - 212, button.bottom + 5 + index * 36, 182, 36)
+            pygame.draw.rect(self.screen, (35, 40, 51) if code == self.language else (22, 25, 33),
+                             row)
+            pygame.draw.rect(self.screen, (72, 78, 93), row, 1)
+            flags.draw_flag(self.screen, pygame.Rect(row.x + 8, row.y + 8, 32, 20), code)
+            draw_text(self.screen, self.renderer.language_font(code), name,
+                      (row.x + 50, row.y + 9), TEXT)
+            self._buttons.append((row, lambda selected=code: self._select_language(selected)))
+
     # ------------------------------------------------------------------
     # Меню
     # ------------------------------------------------------------------
     def draw_menu(self) -> None:
-        self.screen.blit(self._background, (0, 0))
+        self.screen.blit(self._menu_background if self._menu_background is not None
+                         else self._background, (0, 0))
         draw_text(self.screen, self.renderer.fonts.title, "TOP-DOWN TACTICS",
                   (SCREEN_W // 2, 84), WHITE, align="center", shadow=True)
         draw_text(self.screen, self.renderer.fonts.h2,
-                  "Только боты. Только тактика. Побеждает лучший код.",
+                  self.tr("tagline"),
                   (SCREEN_W // 2, 162), SIDE_COLORS[config.ATTACK], align="center")
         draw_text(self.screen, self.renderer.fonts.small_bold,
-                  "Верона · Италия — черепичные крыши, брусчатка и узкие улицы",
-                  (SCREEN_W // 2, 192), TEXT_FAINT, align="center")
-        info_mode = "новая (частичная)" if self.honest_info else "прежняя"
-        draw_text(self.screen, self.renderer.fonts.tiny,
-                  f"Модель информации: {info_mode} · Режим: {self.mode} · Точки: {self.site_policy}",
-                  (SCREEN_W // 2, 220), TEXT_DIM, align="center")
+                  self.tr("setting"),
+                  (SCREEN_W // 2, 192), TEXT, align="center")
+        info_mode = self.tr("honest" if self.honest_info else "legacy")
+        draw_text(self.screen, self.renderer.fonts.small,
+                  self.tr("info_line", info=info_mode, mode=self.tr(f"mode_{self.mode}"),
+                          sites=self.tr(f"sites_{self.site_policy}")),
+                  (SCREEN_W // 2, 220), TEXT, align="center")
 
         x, w, h = 190, 460, 66
-        self._button(pygame.Rect(x, 270, w, h), "Одиночный матч",
+        self._button(pygame.Rect(x, 270, w, h), self.tr("match"),
                      self._goto_match_setup, enabled=len(self.bots) >= 2,
                      color=(52, 78, 58))
-        self._button(pygame.Rect(x, 352, w, h), "Турнир (каждый с каждым)",
+        self._button(pygame.Rect(x, 352, w, h), self.tr("tournament_menu"),
                      self._goto_tournament_setup, enabled=len(self.bots) >= 2,
                      color=(58, 64, 96))
-        self._button(pygame.Rect(x, 434, w, h), "Выход", self._quit,
+        self._button(pygame.Rect(x, 434, w, h), self.tr("exit"), self._quit,
                      color=(76, 48, 48))
 
         card = pygame.Rect(730, 250, 690, 360)
         pygame.draw.rect(self.screen, (22, 25, 33), card, border_radius=14)
         pygame.draw.rect(self.screen, (52, 58, 74), card, 2, border_radius=14)
-        draw_text(self.screen, self.renderer.fonts.h2, "КАК ЭТО РАБОТАЕТ",
+        draw_text(self.screen, self.renderer.fonts.h2, self.tr("how"),
                   (card.x + 28, card.y + 22), WARN)
-        bullets = [
-            "Каждый .py-файл в папке bots/ — отдельная команда.",
-            "Боты получают только то, что видят и слышат: конус обзора,",
-            "стены, дым и звуки выстрелов. Ошибка или зависание бота",
-            "не ломает матч — виновная команда проигрывает матч.",
-            "Формат: до 11 побед, максимум 20 раундов, смена сторон",
-            "после 10-го. 10:10 — честная ничья.",
-            "Матч считается фиксированными тиками, поэтому результат",
-            "не зависит от FPS и скорости показа.",
-        ]
+        bullets = [self.tr(key) for key in
+                   ("help_bot", "help_info", "help_error", "help_rounds", "help_ticks")]
         y = card.y + 70
-        for i, line in enumerate(bullets):
-            color = TEXT if i % 2 == 0 else TEXT_DIM
-            draw_text(self.screen, self.renderer.fonts.body, line,
-                      (card.x + 28, y), color)
-            y += 27
+        for i, paragraph in enumerate(bullets):
+            for line in renderer.wrap_text(self.renderer.fonts.body, paragraph, card.w - 56):
+                draw_text(self.screen, self.renderer.fonts.body, line,
+                          (card.x + 28, y), TEXT if i % 2 == 0 else TEXT_DIM)
+                y += 27
 
         status_y = 650
         loaded = len(self.bots) - len(self.failed)
         draw_text(self.screen, self.renderer.fonts.small_bold,
-                  f"Загружено команд: {loaded}",
+                  self.tr("loaded", count=loaded),
                   (SCREEN_W // 2, status_y), GOOD if loaded >= 2 else BAD,
                   align="center")
         if self.failed:
             names = ", ".join(spec.name for spec in self.failed)
             draw_text(self.screen, self.renderer.fonts.tiny,
-                      f"Не загрузились: {names}", (SCREEN_W // 2, status_y + 24),
+                      self.tr("failed", names=names), (SCREEN_W // 2, status_y + 24),
                       BAD, align="center")
         if len(self.bots) < 2:
             draw_text(self.screen, self.renderer.fonts.body,
-                      "Положите минимум два бота в папку bots/ и перезапустите.",
+                      self.tr("need_bots"),
                       (SCREEN_W // 2, status_y + 52), WARN, align="center")
-        draw_text(self.screen, self.renderer.fonts.tiny,
-                  "ENTER — матч · T — турнир · F11 — полный экран · ESC — выход",
-                  (SCREEN_W // 2, SCREEN_H - 26), TEXT_FAINT, align="center")
+        draw_text(self.screen, self.renderer.fonts.small,
+                  self.tr("menu_hint"),
+                  (SCREEN_W // 2, SCREEN_H - 26), TEXT_DIM, align="center")
+        self._draw_language_selector()
+        self._draw_toast()
 
     def _goto_match_setup(self) -> None:
         self.screen_name = "match_setup"
@@ -286,13 +363,13 @@ class App:
     def draw_match_setup(self) -> None:
         self.screen.blit(self._background, (0, 0))
         self._screen_header(
-            "Одиночный матч",
-            "Кликните по двум командам. Первая играет за T (атака), вторая — за CT (защита).",
+            self.tr("match"),
+            self.tr("match_intro"),
         )
 
         for i, (slot_x, label, side) in enumerate((
-            (60, "КОМАНДА 1 · T / АТАКА", config.ATTACK),
-            (840, "КОМАНДА 2 · CT / ЗАЩИТА", config.DEFENSE),
+            (60, self.tr("team_attack"), config.ATTACK),
+            (840, self.tr("team_defense"), config.DEFENSE),
         )):
             box = pygame.Rect(slot_x, 122, 700, 96)
             pygame.draw.rect(self.screen, (24, 27, 35), box, border_radius=10)
@@ -304,28 +381,28 @@ class App:
                 draw_text(self.screen, self.renderer.fonts.h2, spec.name,
                           (box.x + 18, box.y + 40), TEXT)
                 draw_text(self.screen, self.renderer.fonts.tiny,
-                          "нажмите на карточку ниже, чтобы заменить",
+                          self.tr("replace"),
                           (box.right - 18, box.y + 50), TEXT_FAINT, align="right")
             else:
-                draw_text(self.screen, self.renderer.fonts.h2, "не выбрана",
+                draw_text(self.screen, self.renderer.fonts.h2, self.tr("not_selected"),
                           (box.x + 18, box.y + 40), TEXT_FAINT)
 
         self._draw_bot_grid(self.match_selection, mode="match")
 
         draw_text(self.screen, self.renderer.fonts.tiny,
-                  "M — случайные соперники · S — размер команды · ENTER — начать",
-                  (60, 205), TEXT_FAINT)
+                  self.tr("selection_hint"),
+                  (60, 226), TEXT_FAINT)
 
-        size_label = f"Ботов в команде: {self.team_size}  (нажмите — " \
-                     f"{5 if self.team_size == 3 else 3})"
+        size_label = self.tr("team_size_switch", count=self.team_size,
+                             other=5 if self.team_size == 3 else 3)
         self._button(pygame.Rect(60, 738, 330, 46), size_label,
                      self._toggle_team_size,
                      font=self.renderer.fonts.small_bold, color=(48, 54, 68))
-        self._button(pygame.Rect(1010, 738, 250, 46), "НАЧАТЬ МАТЧ",
+        self._button(pygame.Rect(1010, 738, 250, 46), self.tr("start_match"),
                      self._start_match_from_selection,
                      enabled=len(self.match_selection) == 2,
                      font=self.renderer.fonts.h2, color=(50, 86, 60))
-        self._button(pygame.Rect(1280, 738, 260, 46), "НАЗАД",
+        self._button(pygame.Rect(1280, 738, 260, 46), self.tr("back"),
                      self._back_to_menu, font=self.renderer.fonts.h2,
                      color=(64, 56, 56))
         self._draw_failed_note()
@@ -339,31 +416,31 @@ class App:
         selected = len(self.tournament_selection)
         matches = selected * (selected - 1) // 2
         self._screen_header(
-            "Турнир",
-            f"Отметьте участников: клик по строке. Каждый сыграет с каждым один раз — {matches} матчей.",
+            self.tr("tournament"),
+            self.tr("tournament_intro", count=matches),
         )
 
         self._draw_bot_grid(self.tournament_selection, mode="tournament")
 
         draw_text(self.screen, self.renderer.fonts.tiny,
-                  "Очки: победа 3 · ничья 1 · поражение 0. Тай-брейк: разница раундов.",
+                  self.tr("points"),
                   (60, 205), TEXT_FAINT)
 
         self._button(pygame.Rect(60, 738, 300, 46),
-                     f"Ботов в команде: {self.team_size}",
+                     self.tr("team_size", count=self.team_size),
                      self._toggle_team_size,
                      font=self.renderer.fonts.small_bold, color=(48, 54, 68))
-        self._button(pygame.Rect(380, 738, 150, 46), "Все",
+        self._button(pygame.Rect(380, 738, 150, 46), self.tr("all"),
                      lambda: self._select_all_tournament(True),
                      font=self.renderer.fonts.small_bold, color=(46, 58, 52))
-        self._button(pygame.Rect(546, 738, 160, 46), "Никого",
+        self._button(pygame.Rect(546, 738, 160, 46), self.tr("none"),
                      lambda: self._select_all_tournament(False),
                      font=self.renderer.fonts.small_bold, color=(58, 50, 50))
-        self._button(pygame.Rect(1010, 738, 250, 46), "НАЧАТЬ ТУРНИР",
+        self._button(pygame.Rect(1010, 738, 250, 46), self.tr("start_tournament"),
                      self._start_tournament,
                      enabled=selected >= 2,
                      font=self.renderer.fonts.h2, color=(50, 86, 60))
-        self._button(pygame.Rect(1280, 738, 260, 46), "НАЗАД",
+        self._button(pygame.Rect(1280, 738, 260, 46), self.tr("back"),
                      self._back_to_menu, font=self.renderer.fonts.h2,
                      color=(64, 56, 56))
         self._draw_failed_note()
@@ -401,7 +478,7 @@ class App:
                     (rect, lambda s=spec: self._toggle_tournament_pick(s)))
         if len(self.bots) > limit:
             draw_text(self.screen, self.renderer.fonts.tiny,
-                      f"…и ещё {len(self.bots) - limit} команд не поместились",
+                      self.tr("more_teams", count=len(self.bots) - limit),
                       (start_x, start_y + rows * (card_h + gap_y) + 2), TEXT_FAINT)
 
     def _draw_failed_note(self) -> None:
@@ -409,7 +486,7 @@ class App:
             return
         names = ", ".join(spec.name for spec in self.failed)
         draw_text(self.screen, self.renderer.fonts.tiny,
-                  f"Не загрузились и не участвуют: {names}",
+                  self.tr("failed_note", names=names),
                   (60, 700), BAD)
 
     def _toggle_match_pick(self, spec: TeamSpec) -> None:
@@ -432,7 +509,7 @@ class App:
 
     def _toggle_team_size(self) -> None:
         self.team_size = 5 if self.team_size == 3 else 3
-        self._toast(f"Размер команды: {self.team_size} ботов")
+        self._toast(self.tr("team_size", count=self.team_size))
         self._buttons = []
 
     def _back_to_menu(self) -> None:
@@ -444,11 +521,11 @@ class App:
     # ------------------------------------------------------------------
     def _start_match_from_selection(self) -> None:
         if len(self.match_selection) != 2:
-            self._toast("Выберите две команды")
+            self._toast(self.tr("select_two"))
             return
         team_a, team_b = self.match_selection
         if team_a.name == team_b.name:
-            self._toast("Нужны две разные команды")
+            self._toast(self.tr("distinct_teams"))
             return
         self._start_match(team_a, team_b)
 
@@ -470,7 +547,7 @@ class App:
 
     def _start_tournament(self) -> None:
         if len(self.tournament_selection) < 2:
-            self._toast("Для турнира нужно минимум две команды")
+            self._toast(self.tr("tournament_min"))
             return
         if self.tournament is not None:
             self.tournament.close()
@@ -496,7 +573,7 @@ class App:
     # ------------------------------------------------------------------
     def _speed_label(self) -> str:
         if self.speed == "instant":
-            return "МГНОВЕННО"
+            return self.tr("instant")
         return f"{self.speed}×"
 
     def _advance_match(self, real_dt: float) -> None:
@@ -520,7 +597,7 @@ class App:
                     break
                 match.tick()
         except BotTimeout:  # бот не должен ронять интерфейс
-            self._toast("Один из ботов превысил лимит времени")
+            self._toast(self.tr("bot_timeout"))
 
     def _advance_tournament(self, real_dt: float) -> None:
         tournament = self.tournament
@@ -529,7 +606,7 @@ class App:
         try:
             tournament.update(real_dt, self.speed)
         except BotTimeout:
-            self._toast("Один из ботов превысил лимит времени")
+            self._toast(self.tr("bot_timeout"))
 
     # ------------------------------------------------------------------
     # Экран матча и турнира
@@ -554,7 +631,7 @@ class App:
         if match is None:
             self.screen.blit(self._background, (0, 0))
             draw_text(self.screen, self.renderer.fonts.h1,
-                      "Подготовка следующего матча…",
+                      self.tr("preparing"),
                       (SCREEN_W // 2, SCREEN_H // 2 - 20), TEXT, align="center")
             self._draw_toast()
             return
@@ -736,9 +813,9 @@ class App:
             elif key == pygame.K_p and name == "tournament" and self.tournament is not None:
                 try:
                     path = self.tournament.save_protocol()
-                    self._toast(f"Протокол: {path.name}")
+                    self._toast(self.tr("protocol", path=path.name))
                 except OSError as exc:
-                    self._toast(f"Не удалось сохранить: {exc}")
+                    self._toast(self.tr("save_error", error=exc))
             elif key in (pygame.K_RETURN, pygame.K_KP_ENTER) and name == "tournament":
                 if self.tournament is not None and self.tournament.finished:
                     self.tournament_selection = list(self.tournament_specs)
@@ -756,7 +833,11 @@ class App:
 
     # ------------------------------------------------------------------
     def update(self, real_dt: float) -> None:
-        if self.screen_name == "match":
+        if self.screen_name == "splash":
+            if (self._splash_started is not None and
+                    pygame.time.get_ticks() - self._splash_started >= SPLASH_HOLD_MS + SPLASH_FADE_MS):
+                self.screen_name = "menu"
+        elif self.screen_name == "match":
             self._pan_with_keys(real_dt)
             self._advance_match(real_dt)
         elif self.screen_name == "tournament":
@@ -765,7 +846,18 @@ class App:
 
     def draw(self) -> None:
         self._buttons = []
-        if self.screen_name == "menu":
+        if self.screen_name == "splash":
+            assert self._splash_logo is not None
+            if self._splash_started is None:
+                self._splash_started = pygame.time.get_ticks()
+            elapsed = pygame.time.get_ticks() - self._splash_started
+            opacity = max(0, min(255, round(255 * (SPLASH_HOLD_MS + SPLASH_FADE_MS - elapsed)
+                                                   / SPLASH_FADE_MS)))
+            self.screen.fill((0, 0, 0))
+            self._splash_logo.set_alpha(opacity)
+            self.screen.blit(self._splash_logo, self._splash_logo.get_rect(
+                center=(SCREEN_W // 2, SCREEN_H // 2)))
+        elif self.screen_name == "menu":
             self.draw_menu()
         elif self.screen_name == "match_setup":
             self.draw_match_setup()

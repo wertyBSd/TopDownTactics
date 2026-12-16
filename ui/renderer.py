@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import math
+import re
+import warnings
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import pygame
@@ -17,7 +19,7 @@ from engine import config
 from engine.geometry import v_dist
 from engine.map import COLS, ROWS, TILE
 from engine.round import REASON_LABELS
-from . import city
+from . import city, i18n
 
 # ---------------------------------------------------------------------------
 # Размеры окна
@@ -59,8 +61,17 @@ BAD = (226, 96, 84)
 # Шрифты и текст
 # ---------------------------------------------------------------------------
 class Fonts:
-    def __init__(self) -> None:
+    def __init__(self, language: str = "en") -> None:
         pygame.font.init()
+        self.names = {
+            "zh": "microsoftyaheiui,microsoftyahei,notosanscjksc,notosanscjk,wenquanyizenhei,pingfangsc,simsun",
+            "ja": "yugothicui,yugothic,meiryo,notosanscjkjp,notosanscjk,hiraginosans,msgothic",
+        }.get(language, "segoeui,arial,dejavusans,liberationsans,freesans")
+        if language in ("zh", "ja") and pygame.font.match_font(self.names) is None:
+            warnings.warn(f"No suitable font installed for {language}; some text may be unreadable",
+                          RuntimeWarning)
+        self.mono_names = (self.names if language in ("zh", "ja") else
+                           "consolas,couriernew,dejavusansmono,liberationmono")
         self.title = self._font(64, bold=True)
         self.h1 = self._font(36, bold=True)
         self.h2 = self._font(26, bold=True)
@@ -76,19 +87,15 @@ class Fonts:
         self.mono_small = self._mono(12)
         self.mono_small_bold = self._mono(12, bold=True)
 
-    @staticmethod
-    def _font(size: int, bold: bool = False) -> pygame.font.Font:
-        names = "segoeui,arial,dejavusans,liberationsans,freesans"
+    def _font(self, size: int, bold: bool = False) -> pygame.font.Font:
         try:
-            return pygame.font.SysFont(names, size, bold=bold)
+            return pygame.font.SysFont(self.names, size, bold=bold)
         except Exception:
             return pygame.font.Font(None, size)
 
-    @staticmethod
-    def _mono(size: int, bold: bool = False) -> pygame.font.Font:
-        names = "consolas,couriernew,dejavusansmono,liberationmono"
+    def _mono(self, size: int, bold: bool = False) -> pygame.font.Font:
         try:
-            return pygame.font.SysFont(names, size, bold=bold)
+            return pygame.font.SysFont(self.mono_names, size, bold=bold)
         except Exception:
             return pygame.font.Font(None, size)
 
@@ -133,6 +140,90 @@ def ellipsize(font: pygame.font.Font, text: str, max_width: int) -> str:
     while cut and font.size(cut + "…")[0] > max_width:
         cut = cut[:-1]
     return cut + "…"
+
+
+def wrap_text(font: pygame.font.Font, text: str, max_width: int) -> List[str]:
+    """Wrap Latin words and unspaced CJK text to a pixel width."""
+    lines = []
+    remaining = text.strip()
+    while remaining:
+        end = 0
+        for index in range(1, len(remaining) + 1):
+            if font.size(remaining[:index])[0] > max_width:
+                break
+            end = index
+        if end == len(remaining):
+            lines.append(remaining)
+            break
+        end = max(1, end)
+        boundary = remaining.rfind(" ", 0, end + 1)
+        if boundary > 0:
+            end = boundary
+        lines.append(remaining[:end].rstrip())
+        remaining = remaining[end:].lstrip()
+    return lines
+
+
+def localize_event(language: str, event: dict) -> str:
+    """Translate engine-generated events without changing bot observations or traces."""
+    kind, text = event["type"], event["text"]
+    simple = {
+        "sides": "event_sides", "go": "event_go", "bot_timeout": "bot_timeout",
+        "bomb_dropped": "event_bomb_dropped", "exploded": "event_exploded",
+    }
+    if kind in simple:
+        return i18n.translate(language, simple[kind])
+    if kind == "round":
+        found = re.fullmatch(r"Раунд (\d+): закупка", text)
+        if found:
+            return i18n.translate(language, "event_round", number=found[1])
+    elif kind == "round_end":
+        found = re.fullmatch(r"Раунд (\d+): (.+) — (.+) \(бонус проигравшим \$(\d+)\)", text)
+        if found:
+            reasons = {label: key for key, label in REASON_LABELS.items()}
+            reason_key = reasons.get(found[3])
+            reason = i18n.translate(language, f"reason_{reason_key}") if reason_key else found[3]
+            return i18n.translate(language, "event_round_end", number=found[1],
+                                  name=found[2], reason=reason, bonus=found[4])
+    elif kind == "bomb_pickup" and text.endswith(" подобрал бомбу"):
+        return i18n.translate(language, "event_bomb_pickup", name=text[:-len(" подобрал бомбу")])
+    elif kind == "planted":
+        found = re.fullmatch(r"Бомба заложена на точке (\S+)(.*)", text)
+        if found:
+            return i18n.translate(language, "event_planted", site=found[1], actor=found[2])
+    elif kind == "defused" and text.startswith("Бомба разминирована"):
+        actor = text[len("Бомба разминирована"):]
+        return i18n.translate(language, "event_defused", actor=actor)
+    return text
+
+
+def localize_failure(language: str, reason: str) -> str:
+    """Translate engine-generated failure messages, preserving bot errors."""
+    player = re.match(r"^игрок (\d+): ", reason)
+    if player:
+        prefix = i18n.translate(language, "failure_player", number=player[1]) + ": "
+        detail = reason[player.end():]
+    else:
+        prefix = ""
+        detail = reason
+        named = re.fullmatch(r"([^:]+: )(таймаут|превышен лимит(?: \d+ мс)? в \w+\(\))", detail)
+        if named:
+            prefix, detail = named[1], named[2]
+    if detail == "таймаут":
+        detail = i18n.translate(language, "failure_timeout")
+    elif detail == "класс бота не найден":
+        detail = i18n.translate(language, "failure_no_class")
+    elif detail == "AttributeError: в файле нет класса Bot с методом update()":
+        detail = i18n.translate(language, "failure_no_update_class")
+    else:
+        timeout = re.fullmatch(r"превышен лимит(?: (\d+) мс)? в (\w+)\(\)", detail)
+        constructor = re.fullmatch(r"конструктор не ответил за ([\d.]+) с", detail)
+        if timeout:
+            key = "failure_method_timeout_ms" if timeout[1] else "failure_method_timeout"
+            detail = i18n.translate(language, key, ms=timeout[1], method=timeout[2])
+        elif constructor:
+            detail = i18n.translate(language, "failure_constructor_timeout", seconds=constructor[1])
+    return prefix + detail
 
 
 def _scale(color, factor: float) -> Tuple[int, int, int]:
@@ -181,8 +272,10 @@ def ray_end(game_map, x: float, y: float, angle: float, distance: float) -> Tupl
 # Рендерер
 # ---------------------------------------------------------------------------
 class Renderer:
-    def __init__(self) -> None:
-        self.fonts = Fonts()
+    def __init__(self, language: str = "en") -> None:
+        self.language = language
+        self.fonts = Fonts(language)
+        self._language_fonts = {language: self.fonts}
         self._map_surface: Optional[pygame.Surface] = None
         self._map_id = None
         self._cone_layer = pygame.Surface((MAP_W, MAP_H), pygame.SRCALPHA)
@@ -193,6 +286,20 @@ class Renderer:
         self.camera_y = MAP_H / 2.0
         self.min_zoom = 0.55
         self.max_zoom = 2.6
+
+    def tr(self, key: str, **values: object) -> str:
+        return i18n.translate(self.language, key, **values)
+
+    def set_language(self, language: str) -> None:
+        if language not in self._language_fonts:
+            self._language_fonts[language] = Fonts(language)
+        self.language = language
+        self.fonts = self._language_fonts[language]
+
+    def language_font(self, language: str) -> pygame.font.Font:
+        if language not in self._language_fonts:
+            self._language_fonts[language] = Fonts(language)
+        return self._language_fonts[language].small
 
     # ------------------------------------------------------------------
     # Камера
@@ -553,7 +660,7 @@ class Renderer:
             draw_text(surface, self.fonts.tiny_bold, name,
                       (x, by - 16), (238, 232, 220), align="center", shadow=True)
             draw_text(surface, self.fonts.tiny,
-                      player.weapon.name if player.has_weapon else "Нож",
+                      player.weapon.name if player.has_weapon else self.tr("knife"),
                       (x, y + radius + 4), (194, 186, 172), align="center",
                       shadow=True)
             if elevated_map:
@@ -657,11 +764,11 @@ class Renderer:
         name0 = ellipsize(self.fonts.h2, team0.name, 300)
         name1 = ellipsize(self.fonts.h2, team1.name, 300)
         draw_text(surface, self.fonts.h2, name0, (24, 8), color0, shadow=True)
-        draw_text(surface, self.fonts.small, config.SIDE_LABELS[team0.side],
+        draw_text(surface, self.fonts.small, self.tr(f"side_{team0.side}"),
                   (24, 40), TEXT_DIM)
         draw_text(surface, self.fonts.h2, name1, (MAP_W - 24, 8), color1,
                   align="right", shadow=True)
-        draw_text(surface, self.fonts.small, config.SIDE_LABELS[team1.side],
+        draw_text(surface, self.fonts.small, self.tr(f"side_{team1.side}"),
                   (MAP_W - 24, 40), TEXT_DIM, align="right")
 
         panel = pygame.Rect(MAP_W // 2 - 150, 4, 300, 58)
@@ -675,26 +782,26 @@ class Renderer:
 
         state = match.round_state
         if state.phase == "buy":
-            phase = f"ЗАКУПКА {state.buy_left:0.1f}"
+            phase = self.tr("buy", time=f"{state.buy_left:0.1f}")
         elif state.phase == "live":
             phase = f"{int(state.time_left // 60)}:{int(state.time_left % 60):02d}"
         else:
-            phase = "КОНЕЦ РАУНДА"
+            phase = self.tr("round_end")
         draw_text(surface, self.fonts.small_bold,
-                  f"РАУНД {state.number} / {config.MATCH_MAX_ROUNDS}",
+                  self.tr("round_number", number=state.number, total=config.MATCH_MAX_ROUNDS),
                   (panel.centerx, 7), TEXT_DIM, align="center")
         draw_text(surface, self.fonts.h2, phase, (panel.centerx, 22), TEXT,
                   align="center")
-        draw_text(surface, self.fonts.tiny, city.MAP_LABEL,
+        draw_text(surface, self.fonts.tiny, self.tr("map_label"),
                   (panel.centerx, 50), (176, 156, 128), align="center")
 
         alive_t = len([p for p in match.players
                        if p.side == config.ATTACK and p.alive])
         alive_ct = len([p for p in match.players
                         if p.side == config.DEFENSE and p.alive])
-        draw_text(surface, self.fonts.small_bold, f"живых {alive_t}",
+        draw_text(surface, self.fonts.small_bold, self.tr("alive", count=alive_t),
                   (panel.x - 64, 26), SIDE_COLORS[config.ATTACK], align="right")
-        draw_text(surface, self.fonts.small_bold, f"живых {alive_ct}",
+        draw_text(surface, self.fonts.small_bold, self.tr("alive", count=alive_ct),
                   (panel.right + 64, 26), SIDE_COLORS[config.DEFENSE])
 
     def _draw_killfeed(self, surface: pygame.Surface, match) -> None:
@@ -708,10 +815,12 @@ class Renderer:
             victim = ellipsize(self.fonts.small_bold, entry["victim"], 150)
             rect = draw_text(surface, self.fonts.small_bold, victim, (x, y),
                              victim_color, align="right", shadow=True, alpha=alpha)
-            draw_text(surface, self.fonts.small, entry["weapon"],
+            weapon = {"Нож": self.tr("knife"), "Огонь": self.tr("fire")}.get(
+                entry["weapon"], entry["weapon"])
+            draw_text(surface, self.fonts.small, weapon,
                       (rect.left - 8, y + 1), TEXT_DIM, align="right",
                       shadow=True, alpha=alpha)
-            weapon_rect = self.fonts.small.render(entry["weapon"], True, TEXT_DIM)
+            weapon_rect = self.fonts.small.render(weapon, True, TEXT_DIM)
             killer = ellipsize(self.fonts.small_bold, entry["killer"], 130)
             draw_text(surface, self.fonts.small_bold, killer,
                       (rect.left - 8 - weapon_rect.get_width() - 18, y),
@@ -741,7 +850,7 @@ class Renderer:
         for event in reversed(events[-3:]):
             age = match.time_total - event["t"]
             alpha = int(255 * max(0.0, min(1.0, (4.0 - age) / 1.5)))
-            draw_text(surface, self.fonts.body_bold, event["text"],
+            draw_text(surface, self.fonts.body_bold, localize_event(self.language, event),
                       (MAP_W // 2, y), TEXT, align="center", shadow=True, alpha=alpha)
             y -= 24
 
@@ -763,7 +872,7 @@ class Renderer:
         x = MAP_W + 16
         width = PANEL_W - 32
         y = 12
-        draw_text(surface, self.fonts.small_bold, "СОСТАВ", (x, y), TEXT_DIM)
+        draw_text(surface, self.fonts.small_bold, self.tr("roster"), (x, y), TEXT_DIM)
         seed = f"seed {match.seed}"
         draw_text(surface, self.fonts.tiny, seed, (x + width, y + 1), TEXT_FAINT,
                   align="right")
@@ -774,7 +883,7 @@ class Renderer:
             color = SIDE_COLORS[team.side]
             pygame.draw.rect(surface, SIDE_DARK[team.side], (x, y, width, 24))
             draw_text(surface, self.fonts.small_bold,
-                      config.SIDE_LABELS[team.side], (x + 6, y + 4), color)
+                      self.tr(f"side_{team.side}"), (x + 6, y + 4), color)
             draw_text(surface, self.fonts.small_bold, team.name,
                       (x + width - 6, y + 4), TEXT, align="right")
             y += 28
@@ -795,7 +904,7 @@ class Renderer:
                 draw_text(surface, self.fonts.tiny, hp_text, (x + 2, y + 17),
                           TEXT_DIM)
                 draw_text(surface, self.fonts.tiny,
-                          f"{player.weapon.name if player.has_weapon else 'Нож'} · {player.ammo}",
+                          f"{player.weapon.name if player.has_weapon else self.tr('knife')} · {player.ammo}",
                           (x + 60, y + 17), TEXT_DIM)
                 draw_text(surface, self.fonts.tiny, money,
                           (x + width - 2, y + 17), (150, 200, 140), align="right")
@@ -814,23 +923,18 @@ class Renderer:
             y += 6
 
         # Подсказки всегда прижаты к низу панели.
-        hints = [f"Скорость: {speed_label} · масштаб: {zoom}%"]
+        hints = [self.tr("speed_zoom", speed=speed_label, zoom=zoom)]
         if paused:
-            hints.append("ПАУЗА")
-        hints += [
-            "1/2/5 — темп · 0 — мгновенно",
-            "Колесо / +− — масштаб",
-            "Стрелки / ПКМ — камера · C — центр",
-            "F11 — полный экран · ПРОБЕЛ — пауза",
-        ]
+            hints.append(self.tr("pause"))
+        hints += [self.tr(key) for key in ("speed_hint", "zoom_hint", "camera_hint", "pause_hint")]
         if standings is not None:
-            hints.append("P — протокол · ESC — меню")
+            hints.append(self.tr("protocol_hint"))
         else:
-            hints.append("ESC — меню")
+            hints.append(self.tr("menu_back_hint"))
         hint_top = SCREEN_H - 12 - len(hints) * 17
         hy = hint_top
         for line in hints:
-            color = WARN if line == "ПАУЗА" else TEXT_FAINT
+            color = WARN if line == self.tr("pause") else TEXT_FAINT
             draw_text(surface, self.fonts.tiny, line, (x, hy), color)
             hy += 17
 
@@ -841,13 +945,12 @@ class Renderer:
             table_top = divider - 8 - table_h
             pygame.draw.line(surface, PANEL_LINE, (x, table_top - 8),
                              (x + width, table_top - 8), 1)
-            draw_text(surface, self.fonts.small_bold, "ТУРНИР", (x, table_top), TEXT_DIM)
+            draw_text(surface, self.fonts.small_bold, self.tr("tournament").upper(), (x, table_top), TEXT_DIM)
             if progress is not None:
                 draw_text(surface, self.fonts.tiny,
-                          f"матч {progress[0]}/{progress[1]}",
+                          self.tr("match_progress", current=progress[0], total=progress[1]),
                           (x + width, table_top + 2), TEXT_FAINT, align="right")
-            header = (f"{'#':>2} {'Команда':<10} {'И':>2} {'В':>2} {'Н':>2} "
-                      f"{'П':>2} {'+/-':>3} {'О':>2}")
+            header = self.tr("table_header")
             draw_text(surface, self.fonts.mono_small_bold, header,
                       (x, table_top + 20), TEXT_FAINT)
             ty = table_top + 36
@@ -866,7 +969,7 @@ class Renderer:
             if history_bottom - history_top >= 54:
                 pygame.draw.line(surface, PANEL_LINE, (x, history_top - 6),
                                  (x + width, history_top - 6), 1)
-                draw_text(surface, self.fonts.small_bold, "ИСТОРИЯ РАУНДОВ",
+                draw_text(surface, self.fonts.small_bold, self.tr("history"),
                           (x, history_top), TEXT_DIM)
                 row_h = 17
                 max_rows = int((history_bottom - history_top - 24) / row_h)
@@ -877,7 +980,7 @@ class Renderer:
                     team = match.teams[result.winner_team]
                     color = SIDE_COLORS.get(team.side, TEXT_DIM)
                     name = ellipsize(self.fonts.tiny_bold, team.name, 120)
-                    reason = REASON_LABELS.get(result.reason, result.reason)
+                    reason = self.tr(f"reason_{result.reason}") if result.reason in REASON_LABELS else result.reason
                     draw_text(surface, self.fonts.tiny, f"R{result.number}",
                               (x + 2, ty), TEXT_FAINT)
                     draw_text(surface, self.fonts.tiny_bold, name, (x + 28, ty),
@@ -959,28 +1062,28 @@ class Renderer:
                            zoom=round(self.camera_zoom * 100))
 
         if paused:
-            self._banner(surface, "ПАУЗА", "ПРОБЕЛ — продолжить", WARN)
+            self._banner(surface, self.tr("pause"), self.tr("continue"), WARN)
         elif match.finished and finished_overlay:
             if match.is_draw:
-                title = "НИЧЬЯ"
+                title = self.tr("draw")
                 subtitle = f"{match.teams[0].score} : {match.teams[1].score}"
                 color = TEXT
             elif match.winner is None:
-                title = "ДВОЙНОЕ ПОРАЖЕНИЕ"
-                subtitle = "; ".join(f"{name}: {reasons[0]}"
+                title = self.tr("double_forfeit")
+                subtitle = "; ".join(f"{name}: {localize_failure(self.language, reasons[0])}"
                                      for name, reasons in match.forfeits.items())
                 color = BAD
             else:
                 winner = match.teams[match.winner]
-                title = f"ПОБЕДА: {winner.name}"
-                subtitle = ("; ".join(f"{name}: {reasons[0]}"
+                title = self.tr("victory", name=winner.name)
+                subtitle = ("; ".join(f"{name}: {localize_failure(self.language, reasons[0])}"
                                       for name, reasons in match.forfeits.items())
                             if match.forfeits else
                             f"{match.teams[0].score} : {match.teams[1].score}")
                 color = SIDE_COLORS[winner.side]
             subtitle = ellipsize(self.fonts.h1, subtitle, 600)
             self._banner(surface, title, subtitle, color,
-                         hint="R — новый матч · ESC — в меню")
+                         hint=self.tr("restart_hint"))
 
     def _banner(self, surface: pygame.Surface, title: str, subtitle: str,
                 color, hint: str = "") -> None:
@@ -990,7 +1093,9 @@ class Renderer:
         card = pygame.Rect(MAP_W // 2 - 320, MAP_H // 2 - 110, 640, 220)
         pygame.draw.rect(surface, (18, 20, 27), card)
         pygame.draw.rect(surface, color, card, 2)
-        draw_text(surface, self.fonts.huge, title, (card.centerx, card.y + 42),
+        title_font = self.fonts.huge if self.fonts.huge.size(title)[0] <= card.w - 32 else self.fonts.h1
+        title = ellipsize(title_font, title, card.w - 32)
+        draw_text(surface, title_font, title, (card.centerx, card.y + 42),
                   color, align="center", shadow=True)
         draw_text(surface, self.fonts.h1, subtitle, (card.centerx, card.y + 112),
                   TEXT, align="center")
@@ -1003,7 +1108,7 @@ class Renderer:
         card = pygame.Rect(SCREEN_W // 2 - 470, 40, 940, 720)
         pygame.draw.rect(surface, (18, 20, 27), card)
         pygame.draw.rect(surface, (200, 170, 90), card, 2)
-        draw_text(surface, self.fonts.h1, "ТУРНИР ЗАВЕРШЁН",
+        draw_text(surface, self.fonts.h1, self.tr("tournament_finished"),
                   (card.centerx, card.y + 18), (240, 214, 140), align="center", shadow=True)
         champion = tournament.winner()
         if champion is not None:
@@ -1011,14 +1116,12 @@ class Renderer:
                       (card.centerx, card.y + 64), (245, 222, 150), align="center",
                       shadow=True)
         draw_text(surface, self.fonts.body,
-                  "победа — 3 · ничья — 1 · поражение — 0   |   "
-                  "тай-брейк: очки → разница раундов → раунды",
+                  self.tr("tournament_points"),
                   (card.centerx, card.y + 140), TEXT_DIM, align="center")
 
         x = card.x + 44
         y = card.y + 190
-        header = (f"{'#':>2}  {'Команда':<22} {'И':>3} {'В':>3} {'Н':>3} {'П':>3} "
-                  f"{'Раунды':>9} {'+/-':>5} {'Очки':>5}")
+        header = self.tr("final_header")
         draw_text(surface, self.fonts.mono_bold, header, (x, y), TEXT_FAINT)
         y += 30
         rows = tournament.sorted_standings()
@@ -1037,7 +1140,7 @@ class Renderer:
         y += 22
         pygame.draw.line(surface, (52, 58, 74), (x, y - 8),
                          (x + card.w - 76, y - 8), 1)
-        draw_text(surface, self.fonts.small_bold, "МАТЧИ", (x, y), TEXT_DIM)
+        draw_text(surface, self.fonts.small_bold, self.tr("matches"), (x, y), TEXT_DIM)
         y += 22
         footer = card.bottom - 86
         played = [f for f in tournament.fixtures if f.result is not None]
@@ -1045,27 +1148,27 @@ class Renderer:
         for fixture in played[:max_rows]:
             result = fixture.result
             if result.draw:
-                outcome = "ничья"
+                outcome = self.tr("outcome_draw")
             elif result.winner is None:
-                outcome = "двойное техническое поражение"
+                outcome = self.tr("outcome_double")
             else:
-                outcome = f"победа {result.team_names[result.winner]}"
+                outcome = self.tr("outcome_win", name=result.team_names[result.winner])
                 if result.forfeits:
-                    outcome += " (техническая)"
+                    outcome += self.tr("outcome_forfeit")
             line = (f"{fixture.team_a.name} {result.score[0]}:{result.score[1]} "
                     f"{fixture.team_b.name} — {outcome}")
             draw_text(surface, self.fonts.mono_small, line, (x, y), TEXT_DIM)
             y += 18
         if len(played) > max_rows:
             draw_text(surface, self.fonts.mono_small,
-                      f"…ещё {len(played) - max_rows} матчей — в протоколе",
+                      self.tr("more_matches", count=len(played) - max_rows),
                       (x, y), TEXT_FAINT)
 
         hint_y = card.bottom - 30
         if tournament.protocol_path:
             draw_text(surface, self.fonts.tiny,
-                      f"Протокол: {tournament.protocol_path}",
+                      self.tr("protocol", path=tournament.protocol_path),
                       (card.centerx, hint_y - 24), TEXT_FAINT, align="center")
         draw_text(surface, self.fonts.small,
-                  "P — сохранить протокол · ENTER — новый турнир · ESC — в меню",
+                  self.tr("final_hint"),
                   (card.centerx, hint_y), TEXT_DIM, align="center")

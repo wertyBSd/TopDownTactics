@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import pygame
 
-from ui.app import App
+from ui.app import App, SPLASH_FADE_MS, SPLASH_HOLD_MS
 from ui.renderer import MAP_H, MAP_W, SCREEN_H, SCREEN_W, Renderer, ray_end
 from engine.loader import TeamSpec
 from engine.map import Cover, GameMap, Ladder
@@ -20,6 +20,62 @@ class MapInputTests(unittest.TestCase):
         self.app.map_pool = None
         self.app._present_scale = 1.0
         self.app._present_offset = (0, 0)
+
+    def test_startup_maximizes_resizable_window_without_fullscreen(self):
+        with patch("pygame.init"), patch("pygame.display.set_caption"), \
+             patch("pygame.display.set_mode") as set_mode, \
+             patch("ui.app.Window") as window, patch("pygame.time.Clock"), \
+             patch("ui.app.Renderer"), patch.object(App, "reload_bots"), \
+             patch.object(App, "_build_background"), \
+             patch.object(App, "_load_menu_background", return_value=None), \
+             patch.object(App, "_load_splash_logo", return_value=None):
+            app = App()
+        set_mode.assert_called_once_with((SCREEN_W, SCREEN_H), pygame.RESIZABLE)
+        window.from_display_module.return_value.maximize.assert_called_once_with()
+        self.assertFalse(app.fullscreen)
+
+    def test_splash_holds_fades_and_opens_menu(self):
+        app = self.app
+        app.screen_name = "splash"
+        app.screen = pygame.Surface((SCREEN_W, SCREEN_H))
+        app._splash_logo = pygame.Surface((10, 10))
+        app._splash_logo.fill((255, 255, 255))
+        app._splash_started = None
+        with patch("pygame.time.get_ticks", return_value=100):
+            app.draw()
+        center = (SCREEN_W // 2, SCREEN_H // 2)
+        self.assertEqual(app.screen.get_at(center)[:3], (255, 255, 255))
+        with patch("pygame.time.get_ticks", return_value=100 + SPLASH_HOLD_MS + SPLASH_FADE_MS // 2):
+            app.update(0)
+            app.draw()
+        self.assertEqual(app.screen_name, "splash")
+        self.assertTrue(120 <= app.screen.get_at(center).r <= 135)
+        with patch("pygame.time.get_ticks", return_value=100 + SPLASH_HOLD_MS + SPLASH_FADE_MS):
+            app.update(0)
+        self.assertEqual(app.screen_name, "menu")
+
+    def test_missing_splash_logo_warns_and_is_skipped(self):
+        with patch("pygame.image.load", side_effect=FileNotFoundError("missing")):
+            with self.assertWarnsRegex(RuntimeWarning, "Не удалось загрузить логотип"):
+                self.assertIsNone(self.app._load_splash_logo())
+
+    def test_menu_background_is_center_cropped_without_distortion(self):
+        image = pygame.Surface((4, 6))
+        image.fill((0, 255, 0))
+        pygame.draw.rect(image, (255, 0, 0), (0, 0, 4, 1))
+        pygame.draw.rect(image, (0, 0, 255), (0, 5, 4, 1))
+        loaded = Mock()
+        loaded.convert.return_value = image
+        with patch("pygame.image.load", return_value=loaded):
+            background = self.app._load_menu_background()
+        self.assertEqual(background.get_size(), (SCREEN_W, SCREEN_H))
+        self.assertEqual(background.get_at((SCREEN_W // 2, 0))[:3], (0, 255, 0))
+        self.assertEqual(background.get_at((SCREEN_W // 2, SCREEN_H - 1))[:3], (0, 255, 0))
+
+    def test_missing_menu_background_warns(self):
+        with patch("pygame.image.load", side_effect=FileNotFoundError("missing")):
+            with self.assertWarnsRegex(RuntimeWarning, "Не удалось загрузить фон меню"):
+                self.assertIsNone(self.app._load_menu_background())
 
     def test_map_boundaries(self):
         for pos, expected in (
