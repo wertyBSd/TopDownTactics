@@ -44,6 +44,8 @@ DRAW_SCORE = (10, 10)          # при 10:10 после 20 раундов — �
 BOMB_TIMER = 40.0              # время до взрыва после закладки
 PLANT_TIME = 3.0               # время закладки
 DEFUSE_TIME = 5.0              # время разминирования
+DEFUSE_KIT_PRICE = 400
+DEFUSE_KIT_MULT = 2.0
 BOMB_DAMAGE = 400.0            # урон в эпицентре
 BOMB_RADIUS = 620.0            # радиус поражения
 BOMB_PLANT_RADIUS = 95.0       # радиус плента для закладки
@@ -60,11 +62,62 @@ VIEW_RANGE = 900.0
 VIEW_FOV_DEG = 110.0
 VIEW_FOV = VIEW_FOV_DEG * 3.141592653589793 / 180.0
 
+# Ближний бой: нож есть у всех и не тратит патроны. Если магазин и запас
+# пусты, действие shoot автоматически превращается в удар ножом.
+KNIFE_RANGE = 46.0
+KNIFE_DAMAGE = 55.0
+KNIFE_COOLDOWN = 0.5
+KNIFE_ARC_DEG = 70.0
+KNIFE_ARMOR_PEN = 0.25
+KNIFE_HEAR_RADIUS = 320.0
+KNIFE_REWARD = 300
+
+# В упор бот замечает врага, даже если тот вне конуса обзора: слышно
+# дыхание/шаги и видно боковым зрением. Это спасает от «слепых» дуэлей.
+PROXIMITY_RADIUS = 56.0
+
 # Слух
 SHOT_HEAR_RADIUS = 950.0
 STEP_HEAR_RADIUS = 260.0
 STEP_INTERVAL = 0.32
+STEP_MIN_SPEED_MULT = 0.5
 SOUND_MEMORY = 0.8             # сколько секунд звуки доступны боту
+# Насколько точно бот определяет направление на звук (градусы, половина
+# возможной ошибки). Стена увеличивает ошибку и уменьшает слышимость.
+SOUND_BEARING_ERROR = {
+    "shot": 6.0,
+    "step": 28.0,
+    "knife": 18.0,
+    "explosion": 4.0,
+    "plant": 9.0,
+    "defuse": 7.0,
+    "smoke": 14.0,
+    "flash": 14.0,
+    "bomb_drop": 12.0,
+}
+SOUND_OCCLUDED_RADIUS_MULT = 0.55
+SOUND_OCCLUDED_ERROR_MULT = 1.8
+SOUND_NEAR_BAND = 0.35         # доля радиуса слышимости
+SOUND_MID_BAND = 0.70
+
+# ---------------------------------------------------------------------------
+# Честная информация
+# ---------------------------------------------------------------------------
+# Память о враге «расплывается» со временем: радиус неопределённости в px.
+MEMORY_UNCERTAINTY_BASE = 35.0
+MEMORY_UNCERTAINTY_PER_SEC = 110.0
+MEMORY_MAX_UNCERTAINTY = 520.0
+MEMORY_MAX_CONTACTS = 128
+# Радио: структурированные сообщения команде.
+RADIO_COOLDOWN = 0.4
+RADIO_DELAY = 0.3
+RADIO_MEMORY = 8.0
+RADIO_MAX_PER_ROUND = 30
+RADIO_MAX_PER_MATCH_TEAM = 400
+RADIO_CONTACT_UNCERTAINTY = 120.0
+# Бомба: писк слышно в этом радиусе, точную позицию без зрения не даём.
+BOMB_BEEP_RADIUS = 360.0
+BOMB_SIGHT_RADIUS = 180.0
 
 # Урон
 DISTANCE_FALLOFF = 0.30        # на максимальной дистанции остаётся 70% урона

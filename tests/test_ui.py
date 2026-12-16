@@ -1,0 +1,60 @@
+import unittest
+from unittest.mock import Mock, patch
+
+import pygame
+
+from ui.app import App
+from ui.renderer import MAP_H, MAP_W
+
+
+class MapInputTests(unittest.TestCase):
+    def setUp(self):
+        self.app = App.__new__(App)
+        self.app._present_scale = 1.0
+        self.app._present_offset = (0, 0)
+
+    def test_map_boundaries(self):
+        for pos, expected in (
+            ((0, 0), True),
+            ((MAP_W - 1, MAP_H - 1), True),
+            ((-1, 0), False),
+            ((0, -1), False),
+            ((MAP_W, 0), False),
+            ((0, MAP_H), False),
+        ):
+            with self.subTest(pos=pos):
+                self.assertEqual(self.app._in_map(pos), expected)
+
+    def test_mouse_wheel_zooms_only_over_map(self):
+        event = pygame.event.Event(pygame.MOUSEWHEEL, y=1)
+        for screen_name in ("match", "tournament"):
+            self.app.screen_name = screen_name
+            for pos, should_zoom in (((10, 10), True), ((10, MAP_H), False)):
+                with self.subTest(screen=screen_name, pos=pos):
+                    with patch("pygame.event.get", return_value=[event]), \
+                         patch("pygame.mouse.get_pos", return_value=pos), \
+                         patch.object(self.app, "_zoom") as zoom:
+                        self.app.handle_events()
+                        if should_zoom:
+                            zoom.assert_called_once_with(1.12, pos)
+                        else:
+                            zoom.assert_not_called()
+
+    def test_match_and_tournament_receive_information_mode(self):
+        self.app.honest_info = False
+        self.app.team_size = 3
+        self.app.match = None
+        self.app.tournament = None
+        self.app.renderer = Mock()
+        self.app.tournament_selection = [Mock(), Mock()]
+        with patch("ui.app.Match") as match:
+            self.app._start_match(Mock(), Mock(), seed=4)
+            self.assertFalse(match.call_args.kwargs["honest_info"])
+        self.app.match = None
+        with patch("ui.app.Tournament") as tournament:
+            self.app._start_tournament()
+            self.assertFalse(tournament.call_args.kwargs["honest_info"])
+
+
+if __name__ == "__main__":
+    unittest.main()

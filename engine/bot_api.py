@@ -22,6 +22,9 @@ Vec = Tuple[float, float]
 # Константы, продублированные для удобства ботов.
 FOV = math.radians(110.0)
 VIEW_RANGE = 900.0
+#: Радиус персонажа. Пути и проверки прохода считаются с запасом.
+AGENT_RADIUS = 11.0
+PATH_CLEARANCE = AGENT_RADIUS + 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +217,168 @@ def walk_clear(state: dict, a: Vec, b: Vec, radius: float = 9.0) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Разброс и точность
+# ---------------------------------------------------------------------------
+def spread_deg(state: dict) -> float:
+    """Текущий разброс оружия в градусах (половина конуса)."""
+    combat = state.get("combat") or {}
+    value = combat.get("spread_deg")
+    if value is None:
+        value = state.get("me", {}).get("spread_deg", 0.0)
+    return float(value)
+
+
+def cone_radius_px(state: dict, distance: float) -> float:
+    """Насколько пикселей бот может «промахнуться» на дистанции."""
+    return math.tan(math.radians(max(0.0, spread_deg(state)))) * max(0.0, distance)
+
+
+def hit_probability(state: dict, distance: float,
+                    target_radius: Optional[float] = None) -> float:
+    """Вероятность попасть в круг цели, если прицел стоит точно в центр.
+
+    Это математическая оценка для текущего оружия и состояния движения:
+    разброс равномерен внутри конуса ``±spread_deg``.
+    """
+    if target_radius is None:
+        target_radius = float(state.get("combat", {}).get(
+            "target_radius", state.get("spread_rules", {}).get("target_radius", AGENT_RADIUS)))
+    if distance <= 0.0:
+        return 1.0
+    half = math.atan2(target_radius, distance)
+    spread = math.radians(max(0.0, spread_deg(state)))
+    if spread <= 1e-9:
+        return 1.0
+    return max(0.0, min(1.0, half / spread))
+
+
+def aim_error(state: dict, target: Vec) -> float:
+    """Абсолютная ошибка прицела в градусах (0 — точно в цель)."""
+    me_info = state["me"]
+    wanted = angle_to(me_info["pos"], target)
+    return abs(angle_diff(wanted, me_info.get("angle", 0.0)))
+
+
+def hit_chance(state: dict, target: Vec, target_radius: Optional[float] = None) -> float:
+    """Вероятность попасть в точку с учётом текущего прицела и разброса."""
+    me_info = state["me"]
+    distance = dist(me_info["pos"], target)
+    if distance <= 1e-6:
+        return 1.0
+    if target_radius is None:
+        target_radius = float(state.get("combat", {}).get(
+            "target_radius", state.get("spread_rules", {}).get("target_radius", AGENT_RADIUS)))
+    spread = math.radians(max(0.0, spread_deg(state)))
+    half = math.atan2(target_radius, distance)
+    error = angle_diff(angle_to(me_info["pos"], target), me_info.get("angle", 0.0))
+    if spread <= 1e-9:
+        return 1.0 if abs(error) <= half else 0.0
+    lo = max(-spread, error - half)
+    hi = min(spread, error + half)
+    if hi <= lo:
+        return 0.0
+    return max(0.0, min(1.0, (hi - lo) / (2.0 * spread)))
+
+
+def _ray_rect_distance(px: float, py: float, dx: float, dy: float,
+                       wall: dict, max_distance: float) -> Optional[float]:
+    """Расстояние вдоль луча до прямоугольника (метод слэбов)."""
+    t_min = 0.0
+    t_max = max_distance
+    for p, d, lo, hi in (
+        (px, dx, wall["x"], wall["x"] + wall["w"]),
+        (py, dy, wall["y"], wall["y"] + wall["h"]),
+    ):
+        if abs(d) < 1e-9:
+            if p < lo or p > hi:
+                return None
+            continue
+        t1 = (lo - p) / d
+        t2 = (hi - p) / d
+        if t1 > t2:
+            t1, t2 = t2, t1
+        t_min = max(t_min, t1)
+        t_max = min(t_max, t2)
+        if t_min > t_max:
+            return None
+    return t_min if t_min > 1e-6 else None
+
+
+def aim_wall(state: dict, angle: Optional[float] = None,
+             max_distance: Optional[float] = None) -> Optional[dict]:
+    """Первая стена на линии прицела.
+
+    Возвращает ``{"distance": px, "penetrable": bool, "pos": (x, y)}`` или
+    ``None``, если в пределах дистанции стены нет. Помогает не стрелять
+    в стену: сравните ``distance`` с дистанцией до цели.
+    """
+    me_info = state["me"]
+    px, py = me_info["pos"]
+    if angle is None:
+        angle = float(me_info.get("angle", 0.0))
+    dx, dy = math.cos(angle), math.sin(angle)
+    if max_distance is None:
+        map_info = state.get("map", {})
+        max_distance = max(map_info.get("width", 1280), map_info.get("height", 768)) * 1.5
+    best: Optional[dict] = None
+    for wall in state.get("walls", ()):
+        t = _ray_rect_distance(px, py, dx, dy, wall, max_distance)
+        if t is None:
+            continue
+        if best is None or t < best["distance"]:
+            best = {
+                "distance": t,
+                "penetrable": bool(wall.get("penetrable")),
+                "pos": (px + dx * t, py + dy * t),
+            }
+    return best
+
+
+def aim_blocked(state: dict, target: Vec) -> bool:
+    """Перекрыта ли линия прицела стеной до цели (дым не учитывается)."""
+    wall = aim_wall(state, max_distance=dist(state["me"]["pos"], target))
+    return wall is not None and wall["distance"] < dist(state["me"]["pos"], target)
+
+
+# ---------------------------------------------------------------------------
+# Ближний бой
+# ---------------------------------------------------------------------------
+def out_of_ammo(state: dict) -> bool:
+    """Закончились ли и магазин, и запас: остаётся только нож."""
+    me_info = state["me"]
+    if "out_of_ammo" in me_info:
+        return bool(me_info["out_of_ammo"])
+    return me_info.get("ammo", 1) <= 0 and me_info.get("reserve", 1) <= 0
+
+
+def knife_ready(state: dict) -> bool:
+    """Готов ли бот ударить ножом (учитывает общий кулдаун атаки)."""
+    return bool(state["me"].get("knife_ready", state["me"].get("fire_ready", True)))
+
+
+def in_knife_range(state: dict, target: Optional[Vec] = None) -> bool:
+    """Достаёт ли бот ножом до точки/цели (по прямой, без стен)."""
+    me_info = state["me"]
+    if target is None:
+        enemy = closest_enemy(state)
+        if enemy is None:
+            return False
+        target = enemy["pos"]
+    distance = dist(me_info["pos"], target)
+    reach = float(state.get("combat", {}).get("knife", {}).get("range", 46.0))
+    if distance > reach:
+        return False
+    if distance > 1e-6 and not has_los(state, me_info["pos"], target):
+        return False
+    return True
+
+
+def nearby_enemies(state: dict) -> List[dict]:
+    """Враги, которых бот заметил в упор (вне конуса обзора)."""
+    return [enemy for enemy in state.get("enemies", ()) if enemy.get("proximity")]
+
+
+# ---------------------------------------------------------------------------
 # Поиск пути (A* по навигационной сетке)
 # ---------------------------------------------------------------------------
 def _walkable_cell(state: dict, c: int, r: int) -> bool:
@@ -319,22 +484,10 @@ def find_path(
         return points
 
     # Сглаживание: выкидываем промежуточные точки, пока проход свободен.
-    # Линию проверяем по навигационной сетке — это в разы быстрее рейкастов
-    # по стенам и достаточно надёжно для пути из центров клеток.
-    nav = state["nav"]
-    cols = len(nav[0])
-    rows = len(nav)
-
+    # Проверяем именно зазор под радиус бота (а не просто «клетка свободна»),
+    # иначе сглаженный путь срезает углы и бот застревает в стене.
     def line_free(a: Vec, b: Vec) -> bool:
-        length = dist(a, b)
-        steps = max(1, int(length / (tile * 0.5)))
-        for i in range(1, steps + 1):
-            t = i / steps
-            c = int((a[0] + (b[0] - a[0]) * t) // tile)
-            r = int((a[1] + (b[1] - a[1]) * t) // tile)
-            if not (0 <= c < cols and 0 <= r < rows and nav[r][c]):
-                return False
-        return True
+        return walk_clear(state, a, b, PATH_CLEARANCE)
 
     result: List[Vec] = []
     current = start
@@ -351,7 +504,10 @@ def find_path(
         current = points[furthest]
         index = furthest + 1
     if index == total - 1:
-        result.append(points[-1])
+        # Последняя точка — цель. Добавляем её только если к ней есть
+        # проход с запасом; иначе остаёмся на последней клетке пути.
+        if line_free(current, points[-1]):
+            result.append(points[-1])
     return result or [goal]
 
 
@@ -365,15 +521,37 @@ class Navigator:
         self.goal: Optional[Vec] = None
         self._repath_at = 0.0
         self._tick = -1
+        self._last_pos: Optional[Vec] = None
+        self._last_time: Optional[float] = None
+        self._stuck_time = 0.0
 
     def reset(self) -> None:
         self.path = []
         self.goal = None
         self._repath_at = 0.0
+        self._last_pos = None
+        self._last_time = None
+        self._stuck_time = 0.0
 
     def direction(self, state: dict, goal: Vec) -> Vec:
         now = float(state.get("time_total", 0.0))
         pos = my_pos(state)
+
+        # Если бот хочет идти, но позиция не меняется, путь бесполезен:
+        # сбрасываем его и строим заново (стена/угол/толпа союзников).
+        if self._last_pos is not None and self._last_time is not None:
+            elapsed = now - self._last_time
+            if elapsed > 0.0 and self.path and dist(pos, self._last_pos) < 1.0:
+                self._stuck_time += elapsed
+            else:
+                self._stuck_time = 0.0
+            if self._stuck_time >= 0.6:
+                self.path = []
+                self.goal = None
+                self._stuck_time = 0.0
+        self._last_pos = pos
+        self._last_time = now
+
         need_repath = (
             not self.path
             or self.goal is None
@@ -429,6 +607,10 @@ def plan_purchase(state: dict, items: Sequence[str]) -> List[str]:
     plan: List[str] = []
     for item in items:
         if item == "armor" and me_info["armor"] >= 100:
+            continue
+        if item == "defuse_kit" and (
+                me_info.get("side") != "defense" or me_info.get("has_defuse_kit", False)
+                or item in plan):
             continue
         if item in ("he", "smoke", "flash") and me_info["grenades"].get(item, 0) >= 1:
             continue

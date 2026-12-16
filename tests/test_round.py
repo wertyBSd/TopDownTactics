@@ -6,6 +6,18 @@ from tests.helpers import make_match, player, put
 
 
 class PlantAndDefuseTests(unittest.TestCase):
+    def test_defuse_kit_halves_defuse_time(self):
+        match, attacker, site = self._carrier_match()
+        self.addCleanup(match.close)
+        round_rules.plant_bomb(match, attacker, site)
+        defender = player(match, 1)
+        put(defender, site.x, site.y)
+        defender.has_defuse_kit = True
+        round_rules.update_defuse(match, defender, True, 2.4)
+        self.assertEqual(match.bomb.state, "planted")
+        round_rules.update_defuse(match, defender, True, 0.1)
+        self.assertEqual(match.bomb.state, "defused")
+
     def _carrier_match(self):
         match = make_match()
         attacker = player(match, 0)

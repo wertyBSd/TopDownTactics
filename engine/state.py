@@ -10,11 +10,19 @@
 
 from __future__ import annotations
 
-from typing import Dict, List
+import math
+import zlib
+from typing import Dict, List, Optional, Tuple
 
 from . import config
-from .geometry import angle_diff, angle_to, v_dist
-from .weapons import GRENADES, WEAPONS
+from .geometry import angle_diff, angle_to, clamp, v_dist
+from .weapons import (
+    BLIND_SPREAD_BONUS,
+    GRENADES,
+    MOVE_SPREAD_MULT,
+    WEAPONS,
+    current_spread,
+)
 
 SOUND_RADIUS = {
     "shot": config.SHOT_HEAR_RADIUS,
@@ -22,9 +30,31 @@ SOUND_RADIUS = {
     "explosion": 1400.0,
     "plant": 800.0,
     "defuse": 800.0,
+    "knife": config.KNIFE_HEAR_RADIUS,
     "smoke": 550.0,
     "flash": 550.0,
 }
+
+#: Для этих звуков сторона источника очевидна (закладка/разминирование).
+TEAM_KNOWN_SOUNDS = frozenset({"plant", "defuse"})
+
+
+def _noise(seed: int, *parts) -> float:
+    """Детерминированный «шум» в диапазоне [-1, 1].
+
+    Не зависит от порядка вызовов и общего RNG матча, поэтому одинаковый
+    seed и одинаковые события дают одинаковую картину.
+    """
+    raw = ":".join(str(p) for p in (seed,) + parts).encode("utf-8")
+    return (zlib.crc32(raw) / 0xFFFFFFFF) * 2.0 - 1.0
+
+
+def _memory_uncertainty(age: float) -> float:
+    """Насколько расплылась память о враге за ``age`` секунд."""
+    return min(
+        config.MEMORY_MAX_UNCERTAINTY,
+        config.MEMORY_UNCERTAINTY_BASE + config.MEMORY_UNCERTAINTY_PER_SEC * max(0.0, age),
+    )
 
 
 class StateBuilder:
@@ -45,7 +75,7 @@ class StateBuilder:
             {"name": s.name, "pos": (s.x, s.y), "radius": s.radius}
             for s in game_map.sites
         ]
-        shop = {"armor": config.ARMOR_PRICE}
+        shop = {"armor": config.ARMOR_PRICE, "defuse_kit": config.DEFUSE_KIT_PRICE}
         for key, weapon in WEAPONS.items():
             shop[key] = weapon.price
         for key, data in GRENADES.items():
@@ -76,6 +106,11 @@ class StateBuilder:
             },
             "shop": shop,
             "weapons": weapon_catalog,
+            "spread_rules": {
+                "move_mult": MOVE_SPREAD_MULT,
+                "blind_bonus": BLIND_SPREAD_BONUS,
+                "target_radius": config.PLAYER_RADIUS,
+            },
             "view_range": config.VIEW_RANGE,
             "fov": config.VIEW_FOV,
             "team_size": len(match.teams[0].players),
@@ -108,7 +143,9 @@ class StateBuilder:
             "sounds": [],
             "smokes": [],
             "bomb": {},
+            "combat": {},
             "team_messages": [],
+            "public_messages": [],
             "events": [],
             "spawn": None,
             "seed": self.match.seed,
@@ -123,6 +160,8 @@ class StateBuilder:
     def build(self, player) -> dict:
         match = self.match
         state = self._cache.get(player.pid) or self._new_state(player)
+        state["api_version"] = 2 if match.honest_info else 1
+        state["rules"] = {"honest_info": match.honest_info}
         my_team = match.teams[player.team_index]
         enemy_team = match.teams[1 - player.team_index]
 
@@ -135,8 +174,19 @@ class StateBuilder:
         for enemy in match.players:
             if enemy.side == player.side or not enemy.alive:
                 continue
-            if not self._can_see(player, enemy):
-                continue
+            visible = self._can_see(player, enemy)
+            proximity = False
+            if not visible:
+                # В упор враг заметен и вне конуса обзора: слышно дыхание
+                # и шаги. Стены, дым и слепота всё равно мешают.
+                if player.blind > 0.0:
+                    continue
+                distance = v_dist(player.pos, enemy.pos)
+                if distance > config.PROXIMITY_RADIUS:
+                    continue
+                if not self.match.map.los_clear(player.pos, enemy.pos, self.match.smokes):
+                    continue
+                proximity = True
             player.last_seen[enemy.pid] = (enemy.x, enemy.y, now)
             info = enemy_pool.get(enemy.pid)
             if info is None:
@@ -152,6 +202,7 @@ class StateBuilder:
                 "weapon_name": enemy.weapon.name,
                 "distance": v_dist(player.pos, enemy.pos),
                 "angle": angle_to(player.pos, enemy.pos),
+                "proximity": proximity,
             })
             enemies.append(info)
             seen_ids.add(enemy.pid)
@@ -161,7 +212,7 @@ class StateBuilder:
         known.clear()
         best: Dict[int, dict] = {}
         for enemy in match.players:
-            if enemy.side == player.side or not enemy.alive:
+            if enemy.side == player.side or (not match.honest_info and not enemy.alive):
                 continue
             entry = player.last_seen.get(enemy.pid)
             if entry:
@@ -173,7 +224,7 @@ class StateBuilder:
                     "source": "seen",
                 }
         by_id = match.players_by_id
-        for mate in match.players:
+        for mate in (() if match.honest_info else match.players):
             if mate is player or mate.side != player.side:
                 continue
             for enemy_pid, entry in mate.last_seen.items():
@@ -196,6 +247,19 @@ class StateBuilder:
             if pid in seen_ids:
                 entry["source"] = "seen"
                 entry["age"] = 0.0
+            if match.honest_info:
+                uncertainty = 0.0 if pid in seen_ids else _memory_uncertainty(entry["age"])
+                seen_at = player.last_seen[pid][2]
+                direction = math.pi * _noise(match.seed, player.pid, pid, seen_at, "memory-angle")
+                magnitude = uncertainty * (0.25 + 0.75 * abs(
+                    _noise(match.seed, player.pid, pid, seen_at, "memory-distance")
+                ))
+                x, y = entry["pos"]
+                entry["pos"] = (
+                    clamp(x + math.cos(direction) * magnitude, 0.0, match.map.width),
+                    clamp(y + math.sin(direction) * magnitude, 0.0, match.map.height),
+                )
+                entry["uncertainty"] = uncertainty
             known.append(entry)
 
         # --- Союзники -------------------------------------------------------
@@ -215,6 +279,7 @@ class StateBuilder:
                 "pos": (mate.x, mate.y),
                 "hp": mate.hp,
                 "armor": mate.armor,
+                "has_defuse_kit": mate.has_defuse_kit,
                 "alive": mate.alive,
                 "weapon": mate.weapon_key,
                 "has_bomb": mate.has_bomb,
@@ -232,16 +297,67 @@ class StateBuilder:
             if sound["pid"] == player.pid:
                 continue
             radius = SOUND_RADIUS.get(sound["kind"], 500.0)
-            if v_dist(player.pos, (sound["x"], sound["y"])) > radius:
+            source_pos = (sound["x"], sound["y"])
+            distance = v_dist(player.pos, source_pos)
+            if match.honest_info:
+                radius *= sound["volume"]
+                if radius <= 0.0:
+                    continue
+            if distance > radius:
                 continue
+            occluded = False
+            if match.honest_info:
+                occluded = not match.map.los_clear(player.pos, source_pos)
+                if occluded:
+                    radius *= config.SOUND_OCCLUDED_RADIUS_MULT
+                    if distance > radius:
+                        continue
             if sounds is None:
                 sounds = []
-            sounds.append({
-                "pos": (sound["x"], sound["y"]),
+            observation = {
+                "pos": source_pos,
                 "type": sound["kind"],
                 "team": sound["team"],
                 "age": age,
-            })
+            }
+            if match.honest_info:
+                error = config.SOUND_BEARING_ERROR.get(sound["kind"], 20.0)
+                if occluded:
+                    error *= config.SOUND_OCCLUDED_ERROR_MULT
+                bearing = angle_to(player.pos, source_pos) + math.radians(error) * _noise(
+                    match.seed, sound["id"], player.pid, "bearing"
+                )
+                bearing = math.atan2(math.sin(bearing), math.cos(bearing))
+                ratio = distance / radius
+                if ratio < config.SOUND_NEAR_BAND:
+                    band, low, high = "near", 0.0, config.SOUND_NEAR_BAND
+                elif ratio < config.SOUND_MID_BAND:
+                    band, low, high = "mid", config.SOUND_NEAR_BAND, config.SOUND_MID_BAND
+                else:
+                    band, low, high = "far", config.SOUND_MID_BAND, 1.0
+                estimate = radius * (
+                    (low + high) / 2.0
+                    + (high - low) * 0.2 * _noise(match.seed, sound["id"], player.pid, "distance")
+                )
+                observation.update({
+                    "pos": (player.x + math.cos(bearing) * estimate,
+                            player.y + math.sin(bearing) * estimate),
+                    "bearing": bearing,
+                    "distance_band": band,
+                    "uncertainty_deg": error,
+                    "occluded": occluded,
+                })
+                if sound["team"] and sound["team"] != player.team:
+                    contact_id = -(2 * sound["id"] + 1)
+                    initial_uncertainty = radius * (
+                        high - low + 2.0 * high * math.sin(math.radians(error) / 2.0)
+                    )
+                    player.intel_contacts.setdefault(
+                        contact_id,
+                        (observation["pos"][0], observation["pos"][1], now,
+                         "heard", initial_uncertainty),
+                    )
+            sounds.append(observation)
         if sounds is not None or state["sounds"]:
             state["sounds"] = sounds or []
 
@@ -254,14 +370,69 @@ class StateBuilder:
             ][-5:]
         else:
             messages = []
+        if match.honest_info:
+            radio = [
+                {
+                    "kind": "radio", "sender": msg["sender"],
+                    "sender_id": msg["sender_id"], "type": msg["type"],
+                    "text": msg["type"],
+                    "_id": msg["id"],
+                    "data": dict(msg["data"]), "priority": msg["priority"],
+                    "age": now - msg["t"],
+                }
+                for msg in match.radio
+                if msg["team"] == player.team and msg["deliver_at"] <= now
+                and now - msg["deliver_at"] <= config.RADIO_MEMORY
+            ]
+            messages = sorted(
+                messages + radio,
+                key=lambda msg: (-msg.get("priority", 0), msg["age"]),
+            )[:5]
+            for msg in messages:
+                if msg.get("kind") == "radio":
+                    contact_id = -(2 * msg.pop("_id") + 2)
+                    if msg["type"] == "contact" and "pos" in msg["data"]:
+                        pos = msg["data"]["pos"]
+                        player.intel_contacts.setdefault(
+                            contact_id,
+                            (pos[0], pos[1], now, "radio", config.RADIO_CONTACT_UNCERTAINTY),
+                        )
+            while len(player.intel_contacts) > config.MEMORY_MAX_CONTACTS:
+                oldest = min(player.intel_contacts, key=lambda key: player.intel_contacts[key][2])
+                del player.intel_contacts[oldest]
+            for contact_id, (x, y, observed_at, source, initial) in player.intel_contacts.items():
+                age = max(0.0, now - observed_at)
+                growth = min(config.MEMORY_MAX_UNCERTAINTY,
+                             config.MEMORY_UNCERTAINTY_PER_SEC * age)
+                direction = math.pi * _noise(match.seed, player.pid, contact_id, "contact-angle")
+                offset = growth * abs(_noise(match.seed, player.pid, contact_id, "contact-distance"))
+                known.append({
+                    "id": contact_id, "name": "неизвестный",
+                    "pos": (clamp(x + math.cos(direction) * offset, 0.0, match.map.width),
+                            clamp(y + math.sin(direction) * offset, 0.0, match.map.height)),
+                    "age": age, "source": source, "uncertainty": initial + growth,
+                })
         if messages or state["team_messages"]:
             state["team_messages"] = messages
+        state["public_messages"] = [
+            {"sender": msg["sender"], "team": msg["team"], "text": msg["text"],
+             "age": now - msg["t"]}
+            for msg in match.chat
+            if match.honest_info and 0.0 <= now - msg["t"] <= 6.0
+        ][-5:]
         if match.events:
             events = [
                 {"type": ev["type"], "text": ev["text"], "age": now - ev["t"]}
                 for ev in match.events
                 if now - ev["t"] <= 4.0
+                and (not match.honest_info or player.side == config.ATTACK
+                     or ev["type"] not in ("bomb_dropped", "bomb_pickup"))
             ][-6:]
+            if match.honest_info:
+                for event in events:
+                    if ((event["type"] == "planted" and player.side == config.DEFENSE)
+                            or (event["type"] == "defused" and player.side == config.ATTACK)):
+                        event["text"] = event["text"].split(" (", 1)[0]
         else:
             events = []
         if events or state["events"]:
@@ -279,16 +450,71 @@ class StateBuilder:
         elif bomb.state == "dropped":
             bomb_pos = (bomb.x, bomb.y)
         bomb_info = state["bomb"]
+        bomb_state = bomb.state
+        carrier_id = bomb.carrier
+        planted_by = bomb.planted_by
+        defused_by = bomb.defused_by
+        defuse_progress = bomb.defuse_progress
+        knowledge = None
+        if match.honest_info:
+            exact = False
+            uncertainty = None
+            beeping = False
+            if bomb.state == "carried":
+                exact = carrier_id is not None and (
+                    player.side == config.ATTACK or carrier_id in seen_ids
+                )
+                if not exact:
+                    bomb_pos = None
+                    carrier_id = None
+                    bomb_state = "unknown"
+            elif bomb.state in ("dropped", "planted"):
+                distance = v_dist(player.pos, bomb.pos)
+                exact = (
+                    player.blind <= 0.0 and distance <= config.BOMB_SIGHT_RADIUS
+                    and match.map.los_clear(player.pos, bomb.pos, match.smokes)
+                )
+                if bomb.state == "planted":
+                    beeping = distance <= config.BOMB_BEEP_RADIUS
+                    if not match.map.los_clear(player.pos, bomb.pos):
+                        beeping = distance <= config.BOMB_BEEP_RADIUS * config.SOUND_OCCLUDED_RADIUS_MULT
+                    if not exact:
+                        site = match.map.site_by_name(bomb.site)
+                        bomb_pos = site.pos if site else None
+                        uncertainty = site.radius if site else None
+                elif not exact:
+                    bomb_pos = None
+                    bomb_state = "unknown"
+            if exact:
+                uncertainty = 0.0
+            if player.side != config.ATTACK and planted_by not in seen_ids:
+                planted_by = None
+            if player.side != config.DEFENSE and defused_by not in seen_ids:
+                defused_by = None
+            if player.side != config.DEFENSE and not any(
+                enemy.pid in seen_ids and enemy.is_defusing for enemy in match.players
+            ):
+                defuse_progress = 0.0
+            knowledge = {
+                "known": exact,
+                "estimated_pos": bomb_pos,
+                "uncertainty": uncertainty,
+                "beeping": beeping,
+            }
         bomb_info.update({
-            "state": bomb.state,
+            "state": bomb_state,
             "pos": bomb_pos,
-            "carrier_id": bomb.carrier,
+            "carrier_id": carrier_id,
             "site": bomb.site,
             "timer": bomb.timer if bomb.state == "planted" else None,
-            "defuse_progress": bomb.defuse_progress,
-            "planted_by": bomb.planted_by,
-            "defused_by": bomb.defused_by,
+            "defuse_progress": defuse_progress,
+            "planted_by": planted_by,
+            "defused_by": defused_by,
         })
+        if knowledge is not None:
+            bomb_info["knowledge"] = knowledge
+        else:
+            bomb_info.pop("knowledge", None)
 
         # --- Своё состояние ----------------------------------------------------
         me_info = state["me"]
@@ -308,6 +534,7 @@ class StateBuilder:
             "angle": player.angle,
             "hp": player.hp,
             "armor": player.armor,
+            "has_defuse_kit": player.has_defuse_kit,
             "money": player.money,
             "alive": player.alive,
             "weapon": player.weapon_key,
@@ -328,6 +555,32 @@ class StateBuilder:
             "is_defusing": player.is_defusing,
             "moving": player.moving,
         })
+        weapon = player.weapon
+        spread = current_spread(weapon, player.moving, player.blind)
+        me_info["spread_deg"] = spread
+        me_info["weapon_range"] = weapon.range
+        me_info["out_of_ammo"] = player.ammo <= 0 and player.reserve <= 0
+        me_info["knife_range"] = config.KNIFE_RANGE
+        me_info["knife_ready"] = player.fire_timer <= 0
+
+        combat_info = state["combat"]
+        combat_info.update({
+            "spread_deg": spread,
+            "base_spread_deg": weapon.spread,
+            "move_spread_mult": MOVE_SPREAD_MULT,
+            "blind_spread_bonus": BLIND_SPREAD_BONUS,
+            "range": weapon.range,
+            "damage": weapon.damage,
+            "cooldown": weapon.cooldown,
+            "target_radius": config.PLAYER_RADIUS,
+            "knife": {
+                "range": config.KNIFE_RANGE,
+                "damage": config.KNIFE_DAMAGE,
+                "cooldown": config.KNIFE_COOLDOWN,
+                "arc_deg": config.KNIFE_ARC_DEG,
+                "armor_pen": config.KNIFE_ARMOR_PEN,
+            },
+        })
 
         round_info = state["round"]
         round_info.update({
@@ -347,10 +600,28 @@ class StateBuilder:
         state["tick"] = match.tick_count
         state["time"] = match.round_state.duration
         state["time_total"] = now
-        if match.smokes:
-            state["smokes"] = [(s.x, s.y, s.radius) for s in match.smokes if s.until > now]
-        elif state["smokes"]:
-            state["smokes"] = []
+        active_smokes = [s for s in match.smokes if s.until > now]
+        if match.honest_info:
+            active_keys = {(s.x, s.y, s.radius, s.until) for s in active_smokes}
+            player.known_smokes.intersection_update(active_keys)
+            for smoke in active_smokes:
+                pos = (smoke.x, smoke.y)
+                distance = v_dist(player.pos, pos)
+                in_view = distance <= smoke.radius or (
+                    distance <= config.VIEW_RANGE
+                    and abs(angle_diff(angle_to(player.pos, pos), player.angle)) <= config.VIEW_FOV / 2.0
+                )
+                if (player.alive and player.blind <= 0.0 and in_view
+                        and match.map.los_clear(
+                            player.pos, pos, [other for other in active_smokes if other is not smoke]
+                        )):
+                    player.known_smokes.add((smoke.x, smoke.y, smoke.radius, smoke.until))
+            state["smokes"] = [
+                (s.x, s.y, s.radius) for s in active_smokes
+                if (s.x, s.y, s.radius, s.until) in player.known_smokes
+            ]
+        else:
+            state["smokes"] = [(s.x, s.y, s.radius) for s in active_smokes]
         spawns = match.map.spawns_for(player.side)
         if spawns:
             state["spawn"] = spawns[player.index % len(spawns)]

@@ -7,6 +7,23 @@ from tests.helpers import make_match, player
 
 
 class PurchaseTests(unittest.TestCase):
+    def test_defuse_kit_purchase_and_restrictions(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        defender = player(match, 1)
+        attacker.money = defender.money = 1000
+        self.assertFalse(economy.purchase(attacker, "defuse_kit")[0])
+        self.assertEqual(attacker.money, 1000)
+        self.assertTrue(economy.purchase(defender, "defuse_kit")[0])
+        self.assertTrue(defender.has_defuse_kit)
+        self.assertEqual(defender.money, 1000 - config.DEFUSE_KIT_PRICE)
+        self.assertFalse(economy.purchase(defender, "defuse_kit")[0])
+        defender.spawn_at((100, 100))
+        self.assertTrue(defender.has_defuse_kit)
+        defender.strip_gear()
+        self.assertFalse(defender.has_defuse_kit)
+
     def test_prices(self):
         self.assertEqual(economy.item_price("armor"), config.ARMOR_PRICE)
         self.assertEqual(economy.item_price("ak47"), WEAPONS["ak47"].price)
@@ -90,6 +107,15 @@ class PurchaseTests(unittest.TestCase):
 
 
 class PersistenceTests(unittest.TestCase):
+    def test_defuse_kit_removed_when_sides_swap(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        defender = player(match, 1)
+        defender.has_defuse_kit = True
+        match._start_round(config.SIDE_SWAP_AFTER + 1)
+        self.assertEqual(defender.side, config.ATTACK)
+        self.assertFalse(defender.has_defuse_kit)
+
     def test_weapon_and_armor_survive_spawn(self):
         player_obj = Player(pid=0, name="x", team="t", team_index=0, index=0)
         player_obj.set_weapon("ak47")

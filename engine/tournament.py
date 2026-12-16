@@ -131,11 +131,13 @@ class Tournament:
         teams: Sequence[TeamSpec],
         team_size: int = config.DEFAULT_TEAM_SIZE,
         seed: Optional[int] = None,
+        honest_info: bool = True,
     ):
         if len(teams) < 2:
             raise ValueError("для турнира нужно минимум две команды")
         self.teams: List[TeamSpec] = list(teams)
         self.team_size = int(team_size)
+        self.honest_info = bool(honest_info)
         self.seed = int(seed if seed is not None else int(time.time()) % 1_000_000)
         self.fixtures: List[Fixture] = make_round_robin(self.teams)
         self.index = 0
@@ -174,6 +176,7 @@ class Tournament:
             fixture.team_b,
             team_size=self.team_size,
             seed=self.seed + self.index * 7919,
+            honest_info=self.honest_info,
         )
         self.match_finished = False
         self.intermission = 0.0

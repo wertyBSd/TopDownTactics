@@ -8,6 +8,8 @@ from typing import Optional, Tuple
 from . import config
 from .entities import Grenade, Player
 from .geometry import (
+    angle_diff,
+    angle_to,
     clamp,
     segment_circle_t,
     v_dist,
@@ -15,7 +17,7 @@ from .geometry import (
     vec_from_angle,
 )
 from .map import Smoke
-from .weapons import get_weapon
+from .weapons import current_spread, get_weapon
 
 
 def damage_falloff(distance: float, max_range: float) -> float:
@@ -83,12 +85,56 @@ def apply_damage(
         victim.strip_gear()
         if attacker is not None and attacker.side != victim.side:
             attacker.kills += 1
-            attacker.give_money(get_weapon(attacker.weapon_key).kill_reward)
+            reward = (config.KNIFE_REWARD if cause == "knife"
+                      else get_weapon(attacker.weapon_key).kill_reward)
+            attacker.give_money(reward)
             match.add_kill(attacker, victim, weapon_name, cause)
         else:
             match.add_kill(None, victim, weapon_name, cause)
 
     return dealt
+
+
+def melee_attack(match, player: Player) -> bool:
+    """Удар ножом. Не тратит патроны и работает даже во время перезарядки.
+
+    Попадает по ближайшему врагу в радиусе ``KNIFE_RANGE`` внутри дуги
+    ``KNIFE_ARC_DEG`` от прицела, если между бойцами нет стены или дыма.
+    """
+    if not player.alive or player.fire_timer > 0:
+        return False
+    # Переключение на нож отменяет перезарядку — как смена оружия.
+    player.reloading = False
+    player.reload_timer = 0.0
+    player.fire_timer = config.KNIFE_COOLDOWN
+
+    arc = math.radians(config.KNIFE_ARC_DEG) / 2.0
+    best: Optional[Player] = None
+    best_distance = config.KNIFE_RANGE
+    for other in match.players:
+        if other is player or not other.alive or other.side == player.side:
+            continue
+        distance = v_dist(player.pos, other.pos)
+        if distance > config.KNIFE_RANGE:
+            continue
+        if distance > 1e-6:
+            direction = angle_to(player.pos, other.pos)
+            if abs(angle_diff(direction, player.angle)) > arc:
+                continue
+        if not match.map.los_clear(player.pos, other.pos, match.smokes):
+            continue
+        if distance < best_distance:
+            best = other
+            best_distance = distance
+
+    # Замах слышно даже при промахе — это подсказка противнику.
+    match.add_sound(player.x, player.y, "knife", player.team, player.pid)
+    if best is None:
+        return False
+    match.add_impact(best.pos, "blood")
+    apply_damage(match, best, config.KNIFE_DAMAGE, player, "Нож", "knife",
+                 config.KNIFE_ARMOR_PEN)
+    return True
 
 
 def fire_weapon(match, player: Player) -> None:
@@ -97,16 +143,17 @@ def fire_weapon(match, player: Player) -> None:
         return
     weapon = player.weapon
     if player.ammo <= 0:
-        start_reload(player)
+        if player.reserve > 0:
+            start_reload(player)
+        else:
+            melee_attack(match, player)
         return
 
     player.fire_timer = weapon.cooldown
     player.ammo -= 1
     player.shots_fired += 1
 
-    spread = weapon.spread * (1.55 if player.moving else 1.0)
-    if player.blind > 0:
-        spread += 12.0
+    spread = current_spread(weapon, player.moving, player.blind)
     jitter = math.radians(match.rng.uniform(-spread, spread))
     angle = player.angle + jitter
 
@@ -263,7 +310,4 @@ def explode_bomb(match, x: float, y: float) -> None:
 
 def spread_preview(player: Player) -> float:
     """Текущий разброс в градусах (для HUD/подсказок)."""
-    spread = player.weapon.spread * (1.55 if player.moving else 1.0)
-    if player.blind > 0:
-        spread += 12.0
-    return spread
+    return current_spread(player.weapon, player.moving, player.blind)

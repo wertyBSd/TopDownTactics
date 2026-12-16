@@ -1,8 +1,10 @@
+import math
 import unittest
 
 from engine import bot_api as api
 from engine.match import Match
-from tests.helpers import IdleBot, make_match, make_spec, player
+from engine.weapons import WEAPONS, current_spread
+from tests.helpers import IdleBot, make_match, make_spec, player, put
 
 
 class StateFixture(unittest.TestCase):
@@ -125,6 +127,104 @@ class PathfindingTests(StateFixture):
             self.state["me"]["pos"] = saved
 
 
+class SpreadAndAimTests(StateFixture):
+    def test_state_exposes_spread_model(self):
+        self.assertIn("spread_rules", self.state)
+        self.assertIn("combat", self.state)
+        self.assertEqual(self.state["spread_rules"]["move_mult"], 1.55)
+        self.assertAlmostEqual(self.state["me"]["spread_deg"],
+                               WEAPONS["glock"].spread)
+
+    def test_spread_depends_on_movement_and_blindness(self):
+        weapon = WEAPONS["ak47"]
+        self.assertAlmostEqual(current_spread(weapon, False, 0.0), weapon.spread)
+        self.assertAlmostEqual(current_spread(weapon, True, 0.0),
+                               weapon.spread * 1.55)
+        self.assertAlmostEqual(current_spread(weapon, False, 1.0),
+                               weapon.spread + 12.0)
+
+    def test_cone_radius_grows_with_distance(self):
+        near = api.cone_radius_px(self.state, 100.0)
+        far = api.cone_radius_px(self.state, 400.0)
+        self.assertGreater(far, near)
+        self.assertGreater(near, 0.0)
+
+    def test_hit_probability_falls_with_distance(self):
+        near = api.hit_probability(self.state, 100.0)
+        far = api.hit_probability(self.state, 900.0)
+        self.assertGreater(near, far)
+        self.assertGreaterEqual(near, 0.0)
+        self.assertLessEqual(near, 1.0)
+
+    def test_aim_wall_finds_wall_ahead(self):
+        saved_pos = self.state["me"]["pos"]
+        saved_angle = self.state["me"]["angle"]
+        try:
+            self.state["me"]["pos"] = (380.0, 368.0)
+            self.state["me"]["angle"] = 0.0
+            wall = api.aim_wall(self.state)
+            self.assertIsNotNone(wall)
+            self.assertLess(wall["distance"], 10.0)
+            self.assertFalse(wall["penetrable"])
+            self.assertTrue(api.aim_blocked(self.state, (420.0, 368.0)))
+        finally:
+            self.state["me"]["pos"] = saved_pos
+            self.state["me"]["angle"] = saved_angle
+
+    def test_hit_chance_uses_current_aim(self):
+        saved_pos = self.state["me"]["pos"]
+        saved_angle = self.state["me"]["angle"]
+        try:
+            self.state["me"]["pos"] = (1000.0, 144.0)
+            self.state["me"]["angle"] = 0.0
+            aligned = api.hit_chance(self.state, (1240.0, 144.0))
+            self.state["me"]["angle"] = math.pi
+            opposite = api.hit_chance(self.state, (1240.0, 144.0))
+            self.assertGreater(aligned, 0.0)
+            self.assertEqual(opposite, 0.0)
+        finally:
+            self.state["me"]["pos"] = saved_pos
+            self.state["me"]["angle"] = saved_angle
+
+
+class ProximityAndKnifeTests(unittest.TestCase):
+    def setUp(self):
+        self.match = make_match(team_size=1, seed=9)
+        self.me = player(self.match, 0)
+        self.enemy = player(self.match, 1)
+
+    def tearDown(self):
+        self.match.close()
+
+    def test_enemy_in_point_blank_is_seen_outside_fov(self):
+        put(self.me, 1040.0, 144.0, angle=math.pi)  # смотрит на запад
+        put(self.enemy, 1080.0, 144.0)              # враг на востоке
+        state = self.match.state_builder.build(self.me)
+        found = [e for e in state["enemies"] if e["id"] == self.enemy.pid]
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0]["proximity"])
+        self.assertEqual(api.nearby_enemies(state)[0]["id"], self.enemy.pid)
+
+    def test_point_blank_enemy_behind_wall_is_not_seen(self):
+        put(self.me, 368.0, 368.0, angle=0.0)
+        put(self.enemy, 400.0, 368.0)  # внутри стены — туда не поставить
+        state = self.match.state_builder.build(self.me)
+        self.assertFalse(any(e["id"] == self.enemy.pid for e in state["enemies"]))
+
+    def test_out_of_ammo_and_knife_helpers(self):
+        state = self.match.state_builder.build(self.me)
+        self.assertIn("out_of_ammo", state["me"])
+        self.assertIn("knife", state["combat"])
+        self.assertEqual(state["combat"]["knife"]["range"], 46.0)
+        self.assertFalse(api.out_of_ammo(state))
+        put(self.me, 1008.0, 144.0, angle=0.0)
+        put(self.enemy, 1044.0, 144.0)
+        state = self.match.state_builder.build(self.me)
+        self.assertTrue(api.in_knife_range(state, self.enemy.pos))
+        self.assertFalse(api.in_knife_range(state, (1200.0, 144.0)))
+        self.assertTrue(api.knife_ready(state))
+
+
 class EconomyHelpersTests(unittest.TestCase):
     def setUp(self):
         self.state = {
@@ -150,6 +250,16 @@ class EconomyHelpersTests(unittest.TestCase):
         self.state["me"]["grenades"]["he"] = 1
         plan = api.plan_purchase(self.state, ["armor", "he", "ak47"])
         self.assertEqual(plan, ["ak47"])
+
+    def test_plan_purchase_respects_defuse_kit_restrictions(self):
+        self.state["shop"]["defuse_kit"] = 400
+        self.state["me"]["side"] = "attack"
+        self.assertEqual(api.plan_purchase(self.state, ["defuse_kit"]), [])
+        self.state["me"]["side"] = "defense"
+        self.assertEqual(api.plan_purchase(self.state, ["defuse_kit", "defuse_kit"]),
+                         ["defuse_kit"])
+        self.state["me"]["has_defuse_kit"] = True
+        self.assertEqual(api.plan_purchase(self.state, ["defuse_kit"]), [])
 
     def test_ammo_helpers(self):
         self.assertAlmostEqual(api.ammo_ratio(self.state), 0.5)

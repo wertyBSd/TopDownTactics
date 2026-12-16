@@ -170,6 +170,75 @@ class ShootingTests(unittest.TestCase):
         self.assertFalse(player_obj.reloading)
 
 
+class KnifeTests(unittest.TestCase):
+    def setUp(self):
+        self.match = make_match()
+        self.attacker = player(self.match, 0)
+        self.victim = player(self.match, 1)
+
+    def tearDown(self):
+        self.match.close()
+
+    def test_empty_ammo_falls_back_to_knife(self):
+        put(self.attacker, 1008, 144, angle=0.0)
+        put(self.victim, 1048, 144)
+        self.attacker.ammo = 0
+        self.attacker.reserve = 0
+        combat.fire_weapon(self.match, self.attacker)
+        self.assertLess(self.victim.hp, 100)
+        self.assertEqual(self.attacker.ammo, 0)
+        self.assertEqual(self.match.sounds[-1]["kind"], "knife")
+
+    def test_knife_has_limited_range(self):
+        put(self.attacker, 1008, 144, angle=0.0)
+        put(self.victim, 1100, 144)
+        self.attacker.ammo = 0
+        self.attacker.reserve = 0
+        combat.fire_weapon(self.match, self.attacker)
+        self.assertEqual(self.victim.hp, 100)
+
+    def test_knife_works_with_full_magazine(self):
+        put(self.attacker, 1008, 144, angle=0.0)
+        put(self.victim, 1048, 144)
+        ammo = self.attacker.ammo
+        self.assertTrue(combat.melee_attack(self.match, self.attacker))
+        self.assertLess(self.victim.hp, 100)
+        self.assertEqual(self.attacker.ammo, ammo)
+
+    def test_knife_cancels_reload(self):
+        self.attacker.ammo = 0
+        self.attacker.reserve = 30
+        combat.start_reload(self.attacker)
+        self.assertTrue(self.attacker.reloading)
+        put(self.attacker, 1008, 144, angle=0.0)
+        put(self.victim, 1048, 144)
+        combat.melee_attack(self.match, self.attacker)
+        self.assertFalse(self.attacker.reloading)
+
+    def test_knife_respects_cooldown(self):
+        put(self.attacker, 1008, 144, angle=0.0)
+        put(self.victim, 1048, 144)
+        self.assertTrue(combat.melee_attack(self.match, self.attacker))
+        hp_after_first = self.victim.hp
+        self.assertFalse(combat.melee_attack(self.match, self.attacker))
+        self.assertEqual(self.victim.hp, hp_after_first)
+
+    def test_knife_action_is_applied_by_match(self):
+        put(self.attacker, 1008, 144, angle=0.0)
+        put(self.victim, 1048, 144)
+        self.match._apply_action(self.attacker, {"aim": self.victim.pos, "knife": True}, 1 / 60)
+        self.assertLess(self.victim.hp, 100)
+
+    def test_knife_kill_uses_knife_reward(self):
+        put(self.attacker, 1008, 144, angle=0.0)
+        put(self.victim, 1048, 144)
+        self.attacker.weapon_key = "awp"
+        self.attacker.money = 0
+        self.victim.hp = 10
+        combat.melee_attack(self.match, self.attacker)
+        self.assertEqual(self.attacker.money, config.KNIFE_REWARD)
+
+
 class GrenadeTests(unittest.TestCase):
     def test_he_damages_enemy(self):
         match = make_match()

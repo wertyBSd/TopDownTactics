@@ -22,7 +22,18 @@ from .sandbox import BotRunner, BotTimeout, get_log
 from .state import StateBuilder
 from .weapons import GRENADES, WEAPONS
 
-CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "reload", "plant", "defuse")
+CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload", "plant", "defuse")
+
+#: Разрешённые типы радио. Всё остальное движок молча отбрасывает.
+RADIO_TYPES = frozenset({
+    "contact", "request_rotate", "save", "force", "planting",
+    "defusing", "need_help", "clear", "fake",
+})
+RADIO_PRIORITY = {
+    "defusing": 3, "planting": 3, "need_help": 3,
+    "contact": 2, "request_rotate": 2,
+    "save": 1, "force": 1, "clear": 1, "fake": 1,
+}
 
 
 @dataclass
@@ -71,12 +82,17 @@ class Match:
         team_size: int = config.DEFAULT_TEAM_SIZE,
         seed: Optional[int] = None,
         bot_timeout: float = config.BOT_CALL_TIMEOUT,
+        honest_info: bool = True,
     ):
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = GameMap()
         self.team_size = int(team_size)
         self.bot_timeout = bot_timeout
+        # Честная информация: звук — направление, зрение не шарится
+        # автоматически, бомба известна только по контакту/писку.
+        # Флаг нужен для отладки и сравнения со старым поведением.
+        self.honest_info = bool(honest_info)
 
         self.teams: List[TeamState] = [
             TeamState(index=0, name=team_a.name, spec=team_a, side=config.ATTACK),
@@ -95,9 +111,12 @@ class Match:
         self.blasts: List[dict] = []
         self.sounds: List[dict] = []
         self.chat: List[dict] = []
+        self.radio: List[dict] = []
         self.events: List[dict] = []
         self.killfeed: List[dict] = []
         self.buy_log: List[dict] = []
+        self.sound_seq = 0
+        self.radio_seq = 0
 
         self.round_state = round_rules.RoundState()
         self.round_no = 1
@@ -203,6 +222,8 @@ class Match:
             for player in team.players:
                 spawn = spawns[player.index % len(spawns)]
                 player.side = team.side
+                if player.side != config.DEFENSE:
+                    player.has_defuse_kit = False
                 player.spawn_at(spawn, angle_to(spawn, (self.map.width / 2, self.map.height / 2)))
                 player.money = max(player.money, 0)
                 player.plant_progress = 0.0
@@ -218,6 +239,7 @@ class Match:
         self.blasts.clear()
         self.sounds.clear()
         self.chat.clear()
+        self.radio.clear()
         self.killfeed.clear()
 
         attack_team = self.teams[0] if self.teams[0].side == config.ATTACK else self.teams[1]
@@ -449,18 +471,25 @@ class Match:
         except (TypeError, ValueError, IndexError):
             moved = 0.0
         player.moving = moved > 0.05
-        if player.moving:
+        step_volume = min(1.0, moved / (dt * config.BASE_SPEED)) if dt > 0 else 0.0
+        audible_step = player.moving and (
+            not self.honest_info or step_volume >= config.STEP_MIN_SPEED_MULT
+        )
+        if audible_step:
             player.step_timer += dt
             if player.step_timer >= config.STEP_INTERVAL:
                 player.step_timer = 0.0
-                self.add_sound(player.x, player.y, "step", player.team, player.pid)
+                self.add_sound(player.x, player.y, "step", player.team, player.pid,
+                               volume=step_volume if self.honest_info else 1.0)
         else:
             player.step_timer = 0.0
 
         # --- Перезарядка и стрельба ------------------------------------
         if action.get("reload"):
             combat.start_reload(player)
-        if action.get("shoot") and not player.is_planting and not player.is_defusing:
+        if action.get("knife") and not player.is_planting and not player.is_defusing:
+            combat.melee_attack(self, player)
+        elif action.get("shoot") and not player.is_planting and not player.is_defusing:
             combat.fire_weapon(self, player)
 
         # --- Граната ----------------------------------------------------
@@ -500,6 +529,13 @@ class Match:
             player.chat_count += 1
             self.add_chat(player, text.strip()[:80])
 
+        # --- Радио ------------------------------------------------------
+        # Одноразовое действие: в CONTINUOUS_ACTION_KEYS его нет, поэтому
+        # оно не повторяется между решениями бота.
+        if "radio" in action and not self.add_radio(player, action.get("radio")):
+            get_log().write(player.team, "radio",
+                            "сообщение отклонено: неверный формат или превышен лимит")
+
     # ------------------------------------------------------------------
     # Бомба
     # ------------------------------------------------------------------
@@ -533,10 +569,13 @@ class Match:
     # ------------------------------------------------------------------
     # Эффекты и события
     # ------------------------------------------------------------------
-    def add_sound(self, x: float, y: float, kind: str, team: str, pid: int) -> None:
+    def add_sound(self, x: float, y: float, kind: str, team: str, pid: int,
+                  volume: float = 1.0) -> None:
+        self.sound_seq += 1
         self.sounds.append({
+            "id": self.sound_seq,
             "x": x, "y": y, "kind": kind, "team": team,
-            "pid": pid, "t": self.time_total,
+            "pid": pid, "t": self.time_total, "volume": volume,
         })
         if len(self.sounds) > 200:
             self.sounds = self.sounds[-200:]
@@ -577,6 +616,70 @@ class Match:
         })
         if len(self.chat) > 60:
             self.chat = self.chat[-60:]
+
+    def add_radio(self, player: Player, payload) -> bool:
+        """Структурированное сообщение команде.
+
+        Движок проверяет только формат (тип, размер, конечность чисел),
+        но **не** правдивость: бот может соврать. Доверять ли радио —
+        решение получателя.
+        """
+        if not isinstance(payload, dict):
+            return False
+        kind = payload.get("type")
+        if not isinstance(kind, str) or kind not in RADIO_TYPES:
+            return False
+        if player.radio_count >= config.RADIO_MAX_PER_ROUND:
+            return False
+        if self.time_total - player.radio_time < config.RADIO_COOLDOWN:
+            return False
+
+        data: Dict[str, object] = {"type": kind}
+        site = payload.get("site")
+        if isinstance(site, str) and site.strip().upper() in ("A", "B"):
+            data["site"] = site.strip().upper()
+        count = payload.get("count")
+        if isinstance(count, (int, float)) and not isinstance(count, bool):
+            try:
+                value = float(count)
+            except (TypeError, ValueError):
+                value = float("nan")
+            if math.isfinite(value):
+                data["count"] = max(0, min(9, int(value)))
+        pos = payload.get("pos")
+        if isinstance(pos, (tuple, list)) and len(pos) >= 2:
+            try:
+                px, py = float(pos[0]), float(pos[1])
+            except (TypeError, ValueError):
+                px, py = float("nan"), float("nan")
+            if (math.isfinite(px) and math.isfinite(py)
+                    and 0.0 <= px <= self.map.width and 0.0 <= py <= self.map.height):
+                data["pos"] = (px, py)
+        note = payload.get("note")
+        if isinstance(note, str) and note.strip():
+            data["note"] = note.strip()[:60]
+
+        player.radio_count += 1
+        player.radio_time = self.time_total
+        self.radio_seq += 1
+        message = {
+            "id": self.radio_seq,
+            "kind": "radio",
+            "type": kind,
+            "team": player.team,
+            "side": player.side,
+            "sender": player.name,
+            "sender_id": player.pid,
+            "data": data,
+            "t": self.time_total,
+            "deliver_at": self.time_total + config.RADIO_DELAY,
+            "priority": RADIO_PRIORITY[kind],
+        }
+        self.radio.append(message)
+        team_messages = [msg for msg in self.radio if msg["team"] == player.team]
+        if len(team_messages) > config.RADIO_MAX_PER_MATCH_TEAM:
+            self.radio.remove(team_messages[0])
+        return True
 
     def add_bomb_event(self, kind: str, player: Optional[Player], site: str) -> None:
         texts = {

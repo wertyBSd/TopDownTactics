@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Dict, List
+
+
+#: Во сколько раз растёт разброс, если игрок двигается.
+#: Значение зафиксировано и доступно ботам через ``state["spread_rules"]``.
+MOVE_SPREAD_MULT = 1.55
+#: Добавка к разбросу в градусах, пока игрок ослеплён вспышкой.
+BLIND_SPREAD_BONUS = 12.0
 
 
 @dataclass(frozen=True)
@@ -98,3 +106,46 @@ def is_weapon(item: str) -> bool:
 def weapon_short(key: str) -> str:
     weapon = WEAPONS.get(key)
     return weapon.name if weapon else key
+
+
+# ---------------------------------------------------------------------------
+# Математика разброса
+# ---------------------------------------------------------------------------
+def current_spread(weapon: Weapon, moving: bool = False, blind: float = 0.0) -> float:
+    """Текущий радиус конуса разброса в градусах.
+
+    Выстрел отклоняется на случайный угол из ``[-spread, +spread]``.
+    Формула одинакова для движка и для подсказок ботам, поэтому бот может
+    заранее посчитать, насколько может промахнуться на дистанции.
+    """
+    spread = weapon.spread * (MOVE_SPREAD_MULT if moving else 1.0)
+    if blind > 0.0:
+        spread += BLIND_SPREAD_BONUS
+    return spread
+
+
+def cone_radius(spread_deg: float, distance: float) -> float:
+    """Радиус пятна разброса в пикселях на данной дистанции."""
+    return math.tan(math.radians(max(0.0, spread_deg))) * max(0.0, distance)
+
+
+def hit_probability(spread_deg: float, distance: float,
+                    target_radius: float, aim_error_deg: float = 0.0) -> float:
+    """Вероятность попасть в круг цели при равномерном разбросе.
+
+    ``aim_error_deg`` — насколько прицел уже смещён от центра цели.
+    Модель та же, что в ``combat.fire_weapon``: угол выстрела равномерно
+    распределён в ``[-spread, +spread]`` вокруг прицела.
+    """
+    if distance <= 0.0:
+        return 1.0
+    half = math.atan2(target_radius, distance)  # угловой радиус цели
+    spread = math.radians(max(0.0, spread_deg))
+    if spread <= 1e-9:
+        return 1.0 if abs(aim_error_deg) <= math.degrees(half) else 0.0
+    error = math.radians(aim_error_deg)
+    lo = max(-spread, error - half)
+    hi = min(spread, error + half)
+    if hi <= lo:
+        return 0.0
+    return max(0.0, min(1.0, (hi - lo) / (2.0 * spread)))

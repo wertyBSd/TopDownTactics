@@ -10,12 +10,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
 from typing import List, Optional, Sequence
 
 from engine import config
+from engine.benchmark import run_benchmark
 from engine.loader import TeamSpec, discover_bots
 from engine.match import Match, MatchResult
 from engine.round import REASON_LABELS
@@ -91,7 +93,8 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
         return 2
 
     started = time.perf_counter()
-    match = Match(team_a, team_b, team_size=args.size, seed=args.seed)
+    match = Match(team_a, team_b, team_size=args.size, seed=args.seed,
+                  honest_info=not args.legacy_info)
     result = match.run_to_end()
     elapsed = time.perf_counter() - started
     match.close()
@@ -128,7 +131,8 @@ def run_headless_tournament(specs: Sequence[TeamSpec], args: argparse.Namespace)
     print(f"Турнир: {len(teams)} команд, {len(teams) * (len(teams) - 1) // 2} матчей, "
           f"по {args.size} бота в команде.")
     started = time.perf_counter()
-    tournament = Tournament(teams, team_size=args.size, seed=args.seed)
+    tournament = Tournament(teams, team_size=args.size, seed=args.seed,
+                            honest_info=not args.legacy_info)
     tournament.run_instant()
     elapsed = time.perf_counter() - started
     path = tournament.save_protocol()
@@ -140,14 +144,42 @@ def run_headless_tournament(specs: Sequence[TeamSpec], args: argparse.Namespace)
     return 0
 
 
-def run_gui() -> int:
+def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) -> int:
+    team_a = _resolve(specs, args.bench[0])
+    team_b = _resolve(specs, args.bench[1])
+    if team_a is None or team_b is None:
+        print("Команда для бенчмарка не найдена или не загрузилась.", file=sys.stderr)
+        return 2
+    if team_a.name == team_b.name or args.bench_seeds < 1:
+        print("Нужны разные команды и положительное количество seed.", file=sys.stderr)
+        return 2
+    result = run_benchmark(team_a, team_b, args.size,
+                           args.seed if args.seed is not None else 1,
+                           args.bench_seeds, honest_info=not args.legacy_info)
+    config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    suffix = 0
+    while True:
+        path = config.REPORTS_DIR / f"bench_{stamp}_{suffix}.json"
+        try:
+            with path.open("x", encoding="utf-8") as file:
+                json.dump(result, file, ensure_ascii=False, indent=2)
+            break
+        except FileExistsError:
+            suffix += 1
+    print(json.dumps(result["summary"], ensure_ascii=False, indent=2))
+    print(f"Отчёт: {path}")
+    return 0
+
+
+def run_gui(honest_info: bool = True) -> int:
     try:
         from ui.app import run_gui as launch
     except ImportError as exc:  # pygame отсутствует
         print("Не удалось запустить интерфейс:", exc, file=sys.stderr)
         print("Установите pygame:  pip install pygame-ce", file=sys.stderr)
         return 2
-    launch()
+    launch(honest_info=honest_info)
     return 0
 
 
@@ -163,17 +195,26 @@ def build_parser() -> argparse.ArgumentParser:
                         help="посчитать один матч в консоли")
     parser.add_argument("--tournament", action="store_true",
                         help="провести круговой турнир в консоли")
+    parser.add_argument("--bench", nargs=2, metavar=("TEAM_A", "TEAM_B"),
+                        help="сравнить команды на нескольких seed с обеих сторон")
+    parser.add_argument("--bench-seeds", type=int, default=20, metavar="N",
+                        help="количество seed для бенчмарка (по умолчанию 20)")
     parser.add_argument("--teams", metavar="A,B,C",
                         help="состав турнира через запятую (по умолчанию все боты)")
     parser.add_argument("--size", type=int, default=config.DEFAULT_TEAM_SIZE,
                         choices=(3, 5), help="ботов в команде (3 или 5)")
     parser.add_argument("--seed", type=int, default=None,
                         help="фиксированный seed для воспроизводимости")
+    parser.add_argument("--legacy-info", action="store_true",
+                        help="использовать прежнюю модель информации")
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.bench and (args.list_bots or args.match or args.tournament):
+        print("--bench нельзя совмещать с другими режимами.", file=sys.stderr)
+        return 2
     specs = discover_bots()
 
     if args.list_bots:
@@ -183,7 +224,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_headless_match(specs, args)
     if args.tournament:
         return run_headless_tournament(specs, args)
-    return run_gui()
+    if args.bench:
+        return run_headless_benchmark(specs, args)
+    return run_gui(honest_info=not args.legacy_info)
 
 
 if __name__ == "__main__":

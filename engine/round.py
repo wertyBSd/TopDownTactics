@@ -135,7 +135,8 @@ def update_defuse(match, player: Player, want: bool, dt: float) -> None:
         bomb.defuse_progress = 0.0
         return
     player.is_defusing = True
-    bomb.defuse_progress = min(config.DEFUSE_TIME, bomb.defuse_progress + dt)
+    rate = config.DEFUSE_KIT_MULT if player.has_defuse_kit else 1.0
+    bomb.defuse_progress = min(config.DEFUSE_TIME, bomb.defuse_progress + dt * rate)
     player.defuse_progress = bomb.defuse_progress
     if bomb.defuse_progress >= config.DEFUSE_TIME:
         defuse_bomb(match, player)

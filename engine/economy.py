@@ -12,6 +12,8 @@ from .weapons import ARMOR_NAME, BUYABLE_WEAPONS, GRENADES, WEAPONS
 def item_price(item: str) -> int:
     if item == "armor":
         return config.ARMOR_PRICE
+    if item == "defuse_kit":
+        return config.DEFUSE_KIT_PRICE
     if item in GRENADES:
         return int(GRENADES[item]["price"])
     if item in WEAPONS:
@@ -22,6 +24,8 @@ def item_price(item: str) -> int:
 def item_label(item: str) -> str:
     if item == "armor":
         return ARMOR_NAME
+    if item == "defuse_kit":
+        return "набор для разминирования"
     if item in GRENADES:
         return GRENADES[item]["name"]
     if item in WEAPONS:
@@ -45,6 +49,15 @@ def purchase(player: Player, item: str) -> Tuple[bool, str]:
             return False, "броня уже надета"
         player.money -= price
         player.armor = config.ARMOR_POINTS
+        return True, ""
+
+    if key == "defuse_kit":
+        if player.side != config.DEFENSE:
+            return False, "набор доступен только защите"
+        if player.has_defuse_kit:
+            return False, "набор уже есть"
+        player.money -= price
+        player.has_defuse_kit = True
         return True, ""
 
     if key in GRENADES:

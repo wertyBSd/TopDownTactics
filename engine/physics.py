@@ -41,6 +41,11 @@ def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float)
     """Применяет нормализованное направление движения к игроку.
 
     Возвращает фактически пройденное расстояние (для шагов).
+
+    Если бот упёрся в угол и не может сдвинуться ни по X, ни по Y,
+    движок пробует обойти препятствие под углом к желаемому направлению.
+    Это страховка для простых ботов, которые ходят «по прямой»: иначе они
+    навсегда застревают в выступах стен и в узких проходах.
     """
     mx, my = move
     if abs(mx) < 1e-6 and abs(my) < 1e-6:
@@ -52,5 +57,26 @@ def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float)
     dx = direction[0] * speed * dt
     dy = direction[1] * speed * dt
     old = (player.x, player.y)
+    intended = math.hypot(dx, dy)
     player.x, player.y = move_circle(game_map, player.x, player.y, dx, dy, config.PLAYER_RADIUS)
+    progressed = math.hypot(player.x - old[0], player.y - old[1])
+
+    if intended > 1e-6 and progressed < intended * 0.15:
+        base = math.atan2(dy, dx)
+        best = (player.x, player.y)
+        best_progress = progressed
+        # Порядок кандидатов фиксирован — поведение детерминировано.
+        for offset in (30, -30, 60, -60, 90, -90, 120, -120, 150, -150):
+            angle = base + math.radians(offset)
+            nx, ny = move_circle(
+                game_map, old[0], old[1],
+                math.cos(angle) * intended, math.sin(angle) * intended,
+                config.PLAYER_RADIUS,
+            )
+            progress = math.hypot(nx - old[0], ny - old[1])
+            if progress > best_progress + 1e-6:
+                best_progress = progress
+                best = (nx, ny)
+        player.x, player.y = best
+
     return math.hypot(player.x - old[0], player.y - old[1])

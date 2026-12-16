@@ -1,0 +1,97 @@
+"""Воспроизводимое сравнение двух команд в обычных матчах."""
+
+from __future__ import annotations
+
+import random
+import statistics
+from typing import Dict, List, Optional
+
+from . import economy
+from .loader import TeamSpec
+from .match import Match
+
+
+def _paired_win_interval(wins_by_seed: List[int]) -> Optional[list[float]]:
+    """95%-интервал bootstrap по парам матчей одного seed."""
+    if len(wins_by_seed) < 2:
+        return None
+    rng = random.Random(0)
+    sample_count = len(wins_by_seed)
+    samples = sorted(
+        sum(rng.choice(wins_by_seed) for _ in range(sample_count)) / (2 * sample_count)
+        for _ in range(2000)
+    )
+    return [samples[50], samples[1949]]
+
+
+def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
+                  seed: int, seed_count: int, honest_info: bool = True) -> dict:
+    """Запускает каждый seed дважды с перестановкой команд."""
+    if seed_count < 1:
+        raise ValueError("количество seed должно быть положительным")
+    if team_a.name == team_b.name:
+        raise ValueError("для бенчмарка нужны разные команды")
+
+    matches: List[dict] = []
+    for current_seed in range(seed, seed + seed_count):
+        for first, second in ((team_a, team_b), (team_b, team_a)):
+            match = Match(first, second, team_size=team_size, seed=current_seed,
+                          honest_info=honest_info)
+            try:
+                result = match.run_to_end()
+                errors = {
+                    team.name: sum(p.runner.total_errors for p in team.players if p.runner)
+                    for team in match.teams
+                }
+                timeouts = {
+                    team.name: sum(p.runner.timeouts for p in team.players if p.runner)
+                    for team in match.teams
+                }
+                spending = {
+                    team.name: sum(economy.item_price(item["item"].strip().lower())
+                                   for item in match.buy_log
+                                   if item["ok"] and item["team"] == team.name)
+                    for team in match.teams
+                }
+                matches.append({
+                    "result": result.to_dict(),
+                    "errors": errors,
+                    "timeouts": timeouts,
+                    "spending": spending,
+                })
+            finally:
+                match.close()
+
+    summary: Dict[str, dict] = {}
+    for team in (team_a, team_b):
+        diffs = []
+        wins_by_seed = []
+        wins = draws = errors = timeouts = spending = 0
+        for index, entry in enumerate(matches):
+            result = entry["result"]
+            side = result["teams"].index(team.name)
+            diffs.append(result["score"][side] - result["score"][1 - side])
+            won = result["winner"] == team.name
+            wins += won
+            if index % 2 == 0:
+                wins_by_seed.append(0)
+            wins_by_seed[-1] += won
+            draws += result["draw"]
+            errors += entry["errors"][team.name]
+            timeouts += entry["timeouts"][team.name]
+            spending += entry["spending"][team.name]
+        summary[team.name] = {
+            "matches": len(matches), "wins": wins, "draws": draws,
+            "win_rate": wins / len(matches),
+            "win_rate_ci95": _paired_win_interval(wins_by_seed),
+            "round_diff_median": statistics.median(diffs),
+            "round_diff_min": min(diffs), "round_diff_max": max(diffs),
+            "errors": errors, "timeouts": timeouts, "spending": spending,
+        }
+    return {
+        "format_version": 1,
+        "scenario": "standard_match",
+        "seed_start": seed, "seed_count": seed_count, "team_size": team_size,
+        "honest_info": honest_info,
+        "summary": summary, "matches": matches,
+    }

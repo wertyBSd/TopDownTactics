@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Set, Tuple
 
 from . import config
 from .weapons import DEFAULT_WEAPON, WEAPONS, Weapon
@@ -46,12 +46,17 @@ class Player:
     last_seen: Dict[int, Tuple[float, float, float]] = field(default_factory=dict)
     step_timer: float = 0.0
     chat_count: int = 0
+    radio_count: int = 0
+    radio_time: float = -999.0
     last_attacker: Optional[int] = None
     match_disabled: bool = False
     moving: bool = False
     planted_bombs: int = 0
     defused_bombs: int = 0
     last_action: Dict[str, Any] = field(default_factory=dict)
+    has_defuse_kit: bool = False
+    intel_contacts: Dict[int, Tuple[float, float, float, str, float]] = field(default_factory=dict)
+    known_smokes: Set[Tuple[float, float, float, float]] = field(default_factory=set)
 
     # ------------------------------------------------------------------
     @property
@@ -96,8 +101,12 @@ class Player:
         self.is_planting = False
         self.is_defusing = False
         self.last_seen.clear()
+        self.intel_contacts.clear()
+        self.known_smokes.clear()
         self.step_timer = 0.0
         self.chat_count = 0
+        self.radio_count = 0
+        self.radio_time = -999.0
         self.last_action = {}
         self.reloading = False
         self.reload_timer = 0.0
@@ -114,6 +123,7 @@ class Player:
         self.ammo = WEAPONS[DEFAULT_WEAPON].mag
         self.reserve = WEAPONS[DEFAULT_WEAPON].reserve
         self.armor = 0
+        self.has_defuse_kit = False
         self.grenades = {"he": 0, "smoke": 0, "flash": 0}
         self.has_bomb = False
         self.reloading = False
