@@ -152,6 +152,8 @@ class BotRunner:
         self.timed_out = False
         self.last_call_duration = 0.0
         self.total_call_duration = 0.0
+        self.decision_calls = 0
+        self.decision_duration = 0.0
         self._pending: Optional[Tuple[str, Any]] = None
 
     # ------------------------------------------------------------------
@@ -192,6 +194,9 @@ class BotRunner:
             elapsed = time.perf_counter() - started
             self.last_call_duration = elapsed
             self.total_call_duration += elapsed
+            if method == "update":
+                self.decision_calls += 1
+                self.decision_duration += elapsed
 
         # Если сторож уже сработал, а бот успел вернуться — считаем его упавшим.
         if self.timed_out:

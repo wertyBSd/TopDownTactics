@@ -58,11 +58,20 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                                    if item["ok"] and item["team"] == team.name)
                     for team in match.teams
                 }
+                decisions = {
+                    team.name: {
+                        "calls": sum(p.runner.decision_calls for p in team.players if p.runner),
+                        "duration_ms": 1000 * sum(
+                            p.runner.decision_duration for p in team.players if p.runner),
+                    }
+                    for team in match.teams
+                }
                 matches.append({
                     "result": result.to_dict(),
                     "errors": errors,
                     "timeouts": timeouts,
                     "spending": spending,
+                    "decisions": decisions,
                 })
             finally:
                 match.close()
@@ -79,6 +88,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         diffs = []
         wins_by_seed = []
         wins = losses = draws = forfeits = errors = timeouts = spending = 0
+        decision_calls = 0
+        decision_duration_ms = 0.0
         for index, entry in enumerate(matches):
             result = entry["result"]
             side = result["teams"].index(team.name)
@@ -95,6 +106,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             errors += entry["errors"][team.name]
             timeouts += entry["timeouts"][team.name]
             spending += entry["spending"][team.name]
+            decision_calls += entry["decisions"][team.name]["calls"]
+            decision_duration_ms += entry["decisions"][team.name]["duration_ms"]
         clean_wins_by_seed = [
             sum(entry["result"]["winner"] == team.name for entry in pair)
             for pair in clean_pairs
@@ -108,6 +121,10 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             "round_diff_median": statistics.median(diffs),
             "round_diff_min": min(diffs), "round_diff_max": max(diffs),
             "errors": errors, "timeouts": timeouts, "spending": spending,
+            "decision_calls": decision_calls,
+            "decision_duration_ms": decision_duration_ms,
+            "decision_mean_ms": (decision_duration_ms / decision_calls
+                                 if decision_calls else None),
             "clean_matches": clean_matches,
             "clean_win_rate": (sum(clean_wins_by_seed) / clean_matches
                                if clean_matches else None),

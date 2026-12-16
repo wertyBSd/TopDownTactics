@@ -44,7 +44,9 @@ class BenchmarkTests(unittest.TestCase):
                 self.seed = seed
                 self.honest_info = honest_info
                 self.closed = False
-                runner = SimpleNamespace(total_errors=0, timeouts=0)
+                runner = SimpleNamespace(total_errors=0, timeouts=0,
+                                         decision_calls=2 if seed == 10 else 4,
+                                         decision_duration=0.01 if seed == 10 else 0.04)
                 self.teams = [
                     SimpleNamespace(name=team.name, players=[SimpleNamespace(runner=runner)],
                                     bundle=SimpleNamespace(errors=[], constructor_timeouts=0))
@@ -73,6 +75,10 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(report["summary"]["alpha"]["clean_win_rate_ci95"], [0.5, 0.5])
         self.assertEqual(report["summary"]["alpha"]["round_diff_median"], 0)
         self.assertEqual(report["summary"]["alpha"]["spending"], 2 * 650)
+        self.assertEqual(report["summary"]["alpha"]["decision_calls"], 12)
+        self.assertAlmostEqual(report["summary"]["alpha"]["decision_mean_ms"], 100 / 12)
+        self.assertEqual(report["matches"][0]["decisions"]["alpha"],
+                         {"calls": 2, "duration_ms": 10})
         with patch("engine.benchmark.Match", FakeMatch):
             single = run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 10, 1)
         self.assertIsNone(single["summary"]["alpha"]["win_rate_ci95"])
@@ -115,6 +121,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIsNone(alpha["clean_win_rate_ci95"])
         self.assertEqual(failed_only["clean_seed_pairs"], 0)
         self.assertIsNone(failed_only["summary"]["alpha"]["clean_win_rate"])
+        self.assertIsNone(failed_only["summary"]["alpha"]["decision_mean_ms"])
 
     def test_cli_passes_benchmark_arguments(self):
         specs = [make_spec("alpha"), make_spec("beta")]
@@ -226,8 +233,15 @@ class BenchmarkTests(unittest.TestCase):
                                       scenario=scenario)
                 second = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 7, 1,
                                        scenario=scenario)
-        self.assertEqual(first["matches"], second["matches"])
         self.assertEqual(len(first["matches"]), 2)
+        self.assertEqual(len(second["matches"]), 2)
+        for first_match, second_match in zip(first["matches"], second["matches"]):
+            self.assertEqual({k: v for k, v in first_match.items() if k != "decisions"},
+                             {k: v for k, v in second_match.items() if k != "decisions"})
+            for team in ("alpha", "beta"):
+                self.assertEqual(first_match["decisions"][team]["calls"],
+                                 second_match["decisions"][team]["calls"])
+                self.assertGreaterEqual(first_match["decisions"][team]["duration_ms"], 0)
         self.assertTrue(all(not entry["result"]["forfeits"] for entry in first["matches"]))
 
     def test_cli_runs_each_external_scenario_and_reports_invalid_file(self):

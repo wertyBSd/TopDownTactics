@@ -235,6 +235,25 @@ class BotRunnerTests(unittest.TestCase):
         self.assertFalse(runner.disabled)
         self.assertFalse(runner.dead)
         self.assertGreaterEqual(runner.last_call_duration, 0.0)
+        self.assertEqual(runner.decision_calls, 1)
+        self.assertEqual(runner.decision_duration, runner.last_call_duration)
+
+    def test_decision_timing_counts_failures_but_not_missing_or_other_methods(self):
+        class OtherBot:
+            def other(self):
+                return True
+
+        other = BotRunner(OtherBot(), "other", 0)
+        self.assertTrue(other.call("other"))
+        self.assertEqual(other.decision_calls, 0)
+        runner = BotRunner(FailingBot(), "boom", 0)
+        runner.call("missing")
+        self.assertEqual(runner.decision_calls, 0)
+        runner.call("update", {})
+        self.assertEqual(runner.decision_calls, 1)
+        self.assertEqual(runner.decision_duration, runner.last_call_duration)
+        runner.call("update", {})
+        self.assertEqual(runner.decision_calls, 1)
 
     def test_error_disables_for_round_only(self):
         bot = FailingBot()
@@ -273,6 +292,8 @@ class BotRunnerTests(unittest.TestCase):
         self.assertLess(elapsed, 0.15)
         self.assertTrue(runner.dead)
         self.assertEqual(runner.timeouts, 1)
+        self.assertEqual(runner.decision_calls, 1)
+        self.assertGreaterEqual(runner.decision_duration, 0.01)
         self.assertIn("лимит", runner.last_error)
         runner.close()
 
