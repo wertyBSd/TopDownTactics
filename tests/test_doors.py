@@ -41,6 +41,18 @@ class DoorTests(unittest.TestCase):
             combat.fire_weapon(self.match, self.actor)
         self.assertLess(self.other.hp, 100)
 
+    def test_grenade_bounces_when_door_closes_during_flight(self):
+        self.actor.grenades["smoke"] = 1
+        self.assertTrue(combat.throw_grenade(self.match, self.actor, "smoke", (730, 80)))
+        grenade = self.match.grenades[0]
+        combat.update_grenades(self.match, 0.15)
+        self.assertLess(grenade.x, self.door.rect[0] - config.GRENADE_RADIUS)
+        self.assertTrue(self.match._act_on_door(self.actor, "long", "close_door"))
+        combat.update_grenades(self.match, 0.6)
+        self.assertEqual(self.match.grenades, [])
+        self.assertLess(self.match.smokes[0].x, self.door.rect[0])
+        self.assertTrue(any(sound["kind"] == "grenade_bounce" for sound in self.match.sounds))
+
     def test_closed_door_cannot_trap_player_and_breach_is_permanent_for_round(self):
         put(self.other, *self.door.pos)
         self.assertFalse(self.match._act_on_door(self.actor, "long", "close_door"))

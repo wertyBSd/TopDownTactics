@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import math
-from typing import Sequence, Tuple
+from typing import Optional, Sequence, Tuple
 
 from . import config
-from .entities import FireZone
+from .entities import FireZone, Grenade
 from .geometry import segment_circle_intersects, v_dist, v_norm
 from .map import GameMap
 
@@ -54,6 +54,37 @@ def _fire_path_clear(game_map: GameMap, start, end, radius: float,
         elif segment_circle_intersects(start, end, fire.pos, blocked_radius):
             return False
     return True
+
+
+def move_grenade(grenade: Grenade, game_map: GameMap, dt: float) -> Optional[Tuple[float, float]]:
+    """Двигает гранату и возвращает точку первого отскока, если он был."""
+    distance = math.hypot(grenade.vx, grenade.vy) * dt
+    steps = max(1, math.ceil(distance / (config.GRENADE_RADIUS * 0.5)))
+    step_time = dt / steps
+    bounce_pos = None
+    for _ in range(steps):
+        remaining = max(0.0, config.GRENADE_RANGE - grenade.distance_travelled)
+        intended = math.hypot(grenade.vx, grenade.vy) * step_time
+        if remaining <= 1e-9 or intended <= 1e-9:
+            break
+        scale = min(1.0, remaining / intended)
+        dx = grenade.vx * step_time * scale
+        dy = grenade.vy * step_time * scale
+        old = grenade.pos
+        if game_map.walkable_circle(grenade.x + dx, grenade.y, config.GRENADE_RADIUS):
+            grenade.x += dx
+        else:
+            grenade.vx *= -config.GRENADE_BOUNCE_MULT
+            if bounce_pos is None:
+                bounce_pos = grenade.pos
+        if game_map.walkable_circle(grenade.x, grenade.y + dy, config.GRENADE_RADIUS):
+            grenade.y += dy
+        else:
+            grenade.vy *= -config.GRENADE_BOUNCE_MULT
+            if bounce_pos is None:
+                bounce_pos = grenade.pos
+        grenade.distance_travelled += math.hypot(grenade.x - old[0], grenade.y - old[1])
+    return bounce_pos
 
 
 def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float,

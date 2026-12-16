@@ -269,12 +269,13 @@ class Grenade:
     owner_name: str
     team: str
     side: str
+    vx: float = 0.0
+    vy: float = 0.0
+    distance_travelled: float = 0.0
 
     @property
     def pos(self) -> Tuple[float, float]:
-        t = min(1.0, self.elapsed / max(0.01, self.travel))
-        # Небольшая дуга: визуально видно, что граната летит.
-        return (self.x + (self.tx - self.x) * t, self.y + (self.ty - self.y) * t)
+        return (self.x, self.y)
 
     @property
     def done(self) -> bool:

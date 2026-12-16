@@ -16,6 +16,63 @@ def no_spread(match: Match) -> None:
 
 
 class DamageTests(unittest.TestCase):
+    def test_default_grenade_lands_at_target_when_unobstructed(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        put(attacker, 1030, 115)
+        attacker.grenades["smoke"] = 1
+        self.assertTrue(combat.throw_grenade(match, attacker, "smoke", (1080, 115)))
+        combat.update_grenades(match, config.GRENADE_TRAVEL / 2)
+        self.assertAlmostEqual(match.grenades[0].x, 1055)
+        self.assertFalse(match.smokes)
+        combat.update_grenades(match, config.GRENADE_TRAVEL)
+        self.assertAlmostEqual(match.smokes[0].x, 1080)
+
+    def test_grenade_force_angle_and_fuse_control_landing(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        put(attacker, 1030, 115)
+        attacker.grenades["smoke"] = 1
+        self.assertTrue(combat.throw_grenade(match, attacker, "smoke", (1030, 200),
+                                             force=0.25, angle=0, fuse=0.3))
+        combat.update_grenades(match, 0.3)
+        self.assertEqual(len(match.smokes), 1)
+        self.assertAlmostEqual(match.smokes[0].x,
+                               1030 + 0.25 * config.GRENADE_RANGE / config.GRENADE_TRAVEL * 0.3)
+        self.assertAlmostEqual(match.smokes[0].y, 115)
+
+    def test_grenade_invalid_parameters_are_logged_and_do_not_consume_inventory(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        attacker.grenades["he"] = 1
+        for field in ({"throw_force": 1.1}, {"throw_force": True},
+                      {"throw_angle": float("inf")}, {"throw_fuse": 0.01},
+                      {"throw_at": (float("nan"), 1)}, {"throw_at": {}}):
+            with self.subTest(field=field), patch("engine.match.get_log") as log:
+                match._apply_action(attacker, {"throw": "he", **field}, 0.01)
+                log.return_value.write.assert_called_once()
+                self.assertEqual(attacker.grenades["he"], 1)
+                self.assertEqual(match.grenades, [])
+
+    def test_grenade_fuse_can_outlast_maximum_travel_distance(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        put(attacker, 1030, 115)
+        attacker.grenades["he"] = 1
+        self.assertTrue(combat.throw_grenade(match, attacker, "he", force=1.0, fuse=3.0))
+        grenade = match.grenades[0]
+        with patch.object(match.map, "walkable_circle", return_value=True):
+            combat.update_grenades(match, 2.0)
+        self.assertEqual(len(match.grenades), 1)
+        self.assertAlmostEqual(grenade.distance_travelled, config.GRENADE_RANGE)
+        self.assertAlmostEqual(grenade.x, attacker.x + config.GRENADE_RANGE)
+        combat.update_grenades(match, 1.0)
+        self.assertEqual(match.grenades, [])
+
     def test_penetrable_wall_behind_target_does_not_reduce_damage(self):
         match = make_match()
         self.addCleanup(match.close)

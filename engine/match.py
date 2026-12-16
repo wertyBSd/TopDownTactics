@@ -596,13 +596,16 @@ class Match:
         # --- Граната ----------------------------------------------------
         grenade_kind = action.get("throw")
         if isinstance(grenade_kind, str) and grenade_kind in GRENADES:
-            target = action.get("throw_at")
-            if target is not None:
-                try:
-                    target = (float(target[0]), float(target[1]))
-                except (TypeError, ValueError, IndexError):
-                    target = None
-            combat.throw_grenade(self, player, grenade_kind, target)
+            try:
+                thrown = combat.throw_grenade(
+                    self, player, grenade_kind, action.get("throw_at"),
+                    action.get("throw_force"), action.get("throw_angle"),
+                    action.get("throw_fuse"),
+                )
+                if not thrown:
+                    get_log().write(player.team, "throw", "граната недоступна")
+            except (TypeError, ValueError, IndexError, KeyError, OverflowError) as exc:
+                get_log().write(player.team, "throw", f"неверные параметры броска: {exc}")
 
         # --- Бомба ------------------------------------------------------
         want_plant = bool(action.get("plant")) and not action.get("cancel_plant")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Optional, Tuple
 
-from . import config
+from . import config, physics
 from .entities import Decoy, FireZone, Grenade, Player
 from .geometry import (
     angle_diff,
@@ -217,7 +217,9 @@ def fire_weapon(match, player: Player) -> None:
 
 
 def throw_grenade(match, player: Player, kind: str,
-                  target: Optional[Tuple[float, float]] = None) -> bool:
+                  target: Optional[Tuple[float, float]] = None,
+                  force: Optional[float] = None, angle: Optional[float] = None,
+                  fuse: Optional[float] = None) -> bool:
     """Бросает гранату в точку (или на 300 px вперёд по прицелу)."""
     if not player.alive or kind not in player.grenades:
         return False
@@ -226,7 +228,25 @@ def throw_grenade(match, player: Player, kind: str,
     if target is None:
         target = (player.x + math.cos(player.angle) * 300,
                   player.y + math.sin(player.angle) * 300)
+    if isinstance(target[0], bool) or isinstance(target[1], bool):
+        raise ValueError("координаты броска должны быть числами")
     tx, ty = float(target[0]), float(target[1])
+    if not math.isfinite(tx) or not math.isfinite(ty):
+        raise ValueError("координаты броска должны быть конечными")
+    for value, label in ((force, "сила"), (angle, "угол"), (fuse, "таймер")):
+        if value is not None and (isinstance(value, bool) or
+                                  not math.isfinite(float(value))):
+            raise ValueError(f"{label} броска должен быть конечным числом")
+    if force is not None:
+        force = float(force)
+        if not 0 <= force <= 1:
+            raise ValueError("сила броска должна быть от 0 до 1")
+    if angle is not None:
+        angle = float(angle)
+    if fuse is not None:
+        fuse = float(fuse)
+        if not config.GRENADE_MIN_FUSE <= fuse <= config.GRENADE_MAX_FUSE:
+            raise ValueError("таймер броска вне допустимого диапазона")
     distance = v_dist(player.pos, (tx, ty))
     if distance > config.GRENADE_RANGE:
         direction = v_norm((tx - player.x, ty - player.y))
@@ -235,12 +255,18 @@ def throw_grenade(match, player: Player, kind: str,
     tx = clamp(tx, 4.0, match.map.width - 4.0)
     ty = clamp(ty, 4.0, match.map.height - 4.0)
 
+    direction = (math.cos(angle), math.sin(angle)) if angle is not None else v_norm(
+        (tx - player.x, ty - player.y)
+    )
+    speed = ((force * config.GRENADE_RANGE) if force is not None
+             else v_dist(player.pos, (tx, ty))) / config.GRENADE_TRAVEL
     player.grenades[kind] -= 1
     match.grenades.append(Grenade(
         kind=kind, x=player.x, y=player.y, tx=tx, ty=ty,
-        travel=config.GRENADE_TRAVEL, elapsed=0.0,
+        travel=fuse if fuse is not None else config.GRENADE_TRAVEL, elapsed=0.0,
         owner_pid=player.pid, owner_name=player.name,
         team=player.team, side=player.side,
+        vx=direction[0] * speed, vy=direction[1] * speed,
     ))
     return True
 
@@ -293,30 +319,34 @@ def explode_smoke(match, x: float, y: float) -> None:
 def update_grenades(match, dt: float) -> None:
     remaining = []
     for grenade in match.grenades:
-        grenade.elapsed += dt
+        step = min(dt, max(0.0, grenade.travel - grenade.elapsed))
+        bounce_pos = physics.move_grenade(grenade, match.map, step)
+        if bounce_pos is not None:
+            match.add_sound(*bounce_pos, "grenade_bounce", grenade.team, -1)
+        grenade.elapsed += step
         if not grenade.done:
             remaining.append(grenade)
             continue
         owner = match.player_by_id(grenade.owner_pid)
         if grenade.kind == "he":
-            explode_he(match, grenade.tx, grenade.ty, owner)
+            explode_he(match, grenade.x, grenade.y, owner)
         elif grenade.kind == "flash":
-            explode_flash(match, grenade.tx, grenade.ty, owner)
+            explode_flash(match, grenade.x, grenade.y, owner)
         elif grenade.kind == "smoke":
-            explode_smoke(match, grenade.tx, grenade.ty)
+            explode_smoke(match, grenade.x, grenade.y)
         elif grenade.kind == "decoy":
             match.decoys.append(Decoy(
-                grenade.tx, grenade.ty, grenade.team,
+                grenade.x, grenade.y, grenade.team,
                 match.time + config.DECOY_DURATION, match.time,
             ))
         elif grenade.kind in ("molotov", "incendiary"):
             match.fires.append(FireZone(
-                grenade.tx, grenade.ty, config.FIRE_RADIUS,
+                grenade.x, grenade.y, config.FIRE_RADIUS,
                 match.time + config.FIRE_DURATION,
                 match.time + config.FIRE_DAMAGE_INTERVAL,
                 grenade.owner_pid, grenade.side,
             ))
-            match.add_sound(grenade.tx, grenade.ty, "explosion", grenade.team, -1)
+            match.add_sound(grenade.x, grenade.y, "explosion", grenade.team, -1)
     match.grenades = remaining
     for fire in match.fires:
         while fire.next_damage <= match.time and fire.next_damage <= fire.until:

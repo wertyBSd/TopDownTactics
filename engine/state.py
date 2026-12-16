@@ -36,6 +36,7 @@ SOUND_RADIUS = {
     "flash": 550.0,
     "door": 500.0,
     "breach": 900.0,
+    "grenade_bounce": 300.0,
 }
 
 #: Для этих звуков сторона источника очевидна (закладка/разминирование).
@@ -237,6 +238,10 @@ class StateBuilder:
             "grenade_limit": config.GRENADE_LIMIT,
             "grenade_types": list(GRENADES),
             "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,
+            "grenade_max_distance": config.GRENADE_RANGE,
+            "grenade_min_fuse": config.GRENADE_MIN_FUSE,
+            "grenade_max_fuse": config.GRENADE_MAX_FUSE,
+            "grenade_bounce_mult": config.GRENADE_BOUNCE_MULT,
             "crouch_speed_mult": config.CROUCH_SPEED_MULT,
             "walk_speed_mult": config.WALK_SPEED_MULT,
             "scope_speed_mult": config.SCOPE_SPEED_MULT,
