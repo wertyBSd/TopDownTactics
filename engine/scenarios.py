@@ -11,6 +11,7 @@ from typing import Any
 
 from . import config
 from .map import COLS, ROWS, TILE, Cover, Door, GameMap, Site
+from .weapons import WEAPONS
 
 
 def _number(value: Any, label: str) -> float:
@@ -56,6 +57,28 @@ class ScenarioBomb:
 
 
 @dataclass(frozen=True)
+class ScenarioLoadout:
+    weapon: str
+    ammo: int
+    reserve: int
+    armor: int
+    helmet: bool
+    money: int
+    defuse_kit: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.weapon, str) or self.weapon not in WEAPONS:
+            raise ValueError("loadouts: неизвестное оружие")
+        weapon = WEAPONS[self.weapon]
+        if (type(self.ammo) is not int or not 0 <= self.ammo <= weapon.mag or
+                type(self.reserve) is not int or not 0 <= self.reserve <= weapon.reserve or
+                type(self.armor) is not int or not 0 <= self.armor <= config.ARMOR_POINTS or
+                type(self.money) is not int or not 0 <= self.money <= config.MAX_MONEY or
+                type(self.helmet) is not bool or type(self.defuse_kit) is not bool):
+            raise ValueError("loadouts: некорректные боезапас, броня или деньги")
+
+
+@dataclass(frozen=True)
 class Scenario:
     name: str
     tiles: tuple[tuple[int, ...], ...]
@@ -67,6 +90,7 @@ class Scenario:
     covers: tuple[ScenarioCover, ...] = ()
     team_sizes: tuple[int, int] | None = None
     planted_bomb: ScenarioBomb | None = None
+    loadouts: tuple[ScenarioLoadout, ScenarioLoadout] | None = None
 
     def create_map(self, team_size: int) -> GameMap:
         if self.team_sizes is not None:
@@ -174,11 +198,24 @@ def _parse_scenario(raw: Any) -> Scenario:
         if not 0 < timer <= config.BOMB_TIMER or math.dist(pos, site.pos) > site.radius:
             raise ValueError(f"{name}: неверная позиция или таймер бомбы")
         planted_bomb = ScenarioBomb(site.name, pos, timer)
+    loadouts = None
+    if "loadouts" in raw:
+        raw_loadouts = raw["loadouts"]
+        fields = {"weapon", "ammo", "reserve", "armor", "helmet", "money", "defuse_kit"}
+        if (not isinstance(raw_loadouts, dict) or set(raw_loadouts) != {"attack", "defense"} or
+                any(not isinstance(item, dict) or set(item) != fields
+                    for item in raw_loadouts.values())):
+            raise ValueError(f"{name}: loadouts должен полностью описывать обе стороны")
+        attack = ScenarioLoadout(**raw_loadouts["attack"])
+        defense = ScenarioLoadout(**raw_loadouts["defense"])
+        if attack.defuse_kit:
+            raise ValueError(f"{name}: набор для разминирования доступен только защите")
+        loadouts = (attack, defense)
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"),
                                       ensure_ascii=False).encode("utf-8")).hexdigest()
     scenario = Scenario(name, tuple(tuple(row) for row in tiles),
                         spawns[0], spawns[1], tuple(sites), digest, tuple(doors), tuple(covers),
-                        team_sizes, planted_bomb)
+                        team_sizes, planted_bomb, loadouts)
     scenario.create_map(1)
     return scenario
 

@@ -19,7 +19,7 @@ from .geometry import angle_to, circle_rect_overlap, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
 from .map import GameMap, Smoke, default_covers, default_doors
 from .sandbox import BotRunner, BotTimeout, get_log
-from .scenarios import ScenarioBomb
+from .scenarios import ScenarioBomb, ScenarioLoadout
 from .state import StateBuilder
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
@@ -97,6 +97,7 @@ class Match:
         site_policy: str = "all",
         team_sizes: Optional[Tuple[int, int]] = None,
         planted_bomb: Optional[ScenarioBomb] = None,
+        loadouts: Optional[Tuple[ScenarioLoadout, ScenarioLoadout]] = None,
     ):
         if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
@@ -113,6 +114,9 @@ class Match:
         self.mode = mode
         self.site_policy = site_policy
         self.planted_bomb = planted_bomb
+        if loadouts is not None and (len(loadouts) != 2 or loadouts[0].defuse_kit):
+            raise ValueError("Некорректное стартовое снаряжение")
+        self.loadouts = loadouts
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
@@ -326,6 +330,13 @@ class Match:
                 if player.side != config.DEFENSE:
                     player.has_defuse_kit = False
                 player.spawn_at(spawn, angle_to(spawn, (self.map.width / 2, self.map.height / 2)))
+                if self.loadouts is not None:
+                    loadout = self.loadouts[0 if player.side == config.ATTACK else 1]
+                    player.set_weapon(loadout.weapon)
+                    player.ammo, player.reserve = loadout.ammo, loadout.reserve
+                    player.armor, player.has_helmet = loadout.armor, loadout.helmet
+                    player.money, player.has_defuse_kit = loadout.money, loadout.defuse_kit
+                    player.grenades.clear()
                 player.money = max(player.money, 0)
                 player.plant_progress = 0.0
                 player.defuse_progress = 0.0
@@ -419,7 +430,10 @@ class Match:
             if not isinstance(items, (list, tuple)):
                 continue
             for item in list(items)[:10]:
-                ok, reason = economy.purchase(player, str(item))
+                if self.loadouts is not None:
+                    ok, reason = False, "закупка отключена сценарием"
+                else:
+                    ok, reason = economy.purchase(player, str(item))
                 self.buy_log.append({
                     "team": player.team,
                     "player": player.name,

@@ -264,6 +264,7 @@ class StateBuilder:
         state["rules"] = {
             "honest_info": match.honest_info, "headshots": True, "mode": match.mode,
             "site_policy": match.site_policy,
+            "buy_enabled": match.loadouts is None,
             "grenade_limit": config.GRENADE_LIMIT,
             "grenade_types": list(GRENADES),
             "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,

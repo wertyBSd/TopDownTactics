@@ -13,7 +13,7 @@ from engine.map import GameMap
 from engine.match import Match
 from engine import round as round_rules
 from engine.scenarios import load_scenarios
-from tests.helpers import make_spec
+from tests.helpers import IdleBot, make_spec
 import main
 
 
@@ -345,6 +345,71 @@ class BenchmarkTests(unittest.TestCase):
                 raw["planted_bomb"] = bomb
                 with self.subTest(bomb=bomb), self.assertRaises(ValueError):
                     self.load_set(directory, [raw])
+
+    def test_scenario_fixed_loadouts_follow_sides_and_disable_buying(self):
+        class Buyer(IdleBot):
+            def on_round_start(self, state):
+                self.initial = (dict(state["me"]), dict(state["rules"]))
+
+            def buy(self, state):
+                return ["ak47", "armor", "he"]
+
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            raw["loadouts"] = {
+                "attack": {"weapon": "glock", "ammo": 3, "reserve": 2, "armor": 0,
+                           "helmet": False, "money": 5000, "defuse_kit": False},
+                "defense": {"weapon": "p250", "ammo": 5, "reserve": 1, "armor": 50,
+                            "helmet": True, "money": 0, "defuse_kit": True},
+            }
+            scenario = self.load_set(directory, [raw])[0]
+            match = Match(make_spec("alpha", Buyer), make_spec("beta", Buyer), team_size=1,
+                          seed=8, game_map=scenario.create_map(1), loadouts=scenario.loadouts)
+            self.addCleanup(match.close)
+            attack, defense = [team.players[0] for team in match.teams]
+            for player, weapon, ammo, reserve, armor, helmet, kit in (
+                    (attack, "glock", 3, 2, 0, False, False),
+                    (defense, "p250", 5, 1, 50, True, True)):
+                self.assertEqual((player.weapon_key, player.ammo, player.reserve,
+                                  player.armor, player.has_helmet, player.has_defuse_kit),
+                                 (weapon, ammo, reserve, armor, helmet, kit))
+                initial_me, rules = player.runner.bot.initial
+                self.assertEqual((initial_me["weapon"], initial_me["ammo"]), (weapon, ammo))
+                self.assertFalse(rules["buy_enabled"])
+                self.assertFalse(any(player.grenades.values()))
+            self.assertTrue(all(not item["ok"] and "отключена" in item["reason"]
+                                for item in match.buy_log))
+            attack.ammo = 0
+            defense.armor = 0
+            match._start_round(config.SIDE_SWAP_AFTER + 1)
+            self.assertEqual((attack.side, attack.weapon_key, attack.ammo, attack.armor),
+                             (config.DEFENSE, "p250", 5, 50))
+            self.assertEqual((defense.side, defense.weapon_key, defense.ammo, defense.armor),
+                             (config.ATTACK, "glock", 3, 0))
+            with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
+                                ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+                report = run_benchmark(make_spec("alpha", Buyer), make_spec("beta", Buyer),
+                                       1, 4, 1, scenario=scenario)
+            self.assertEqual(len(report["matches"]), 2)
+            self.assertTrue(all(not entry["result"]["forfeits"] for entry in report["matches"]))
+            self.assertEqual(report["summary"]["alpha"]["spending"], 0)
+
+    def test_invalid_loadouts_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            loadout = {"weapon": "glock", "ammo": 3, "reserve": 2, "armor": 0,
+                       "helmet": False, "money": 0, "defuse_kit": False}
+            for field, value in (("weapon", "unknown"), ("ammo", 21), ("reserve", -1),
+                                 ("armor", 101), ("helmet", 1), ("money", True),
+                                 ("defuse_kit", True)):
+                attack = dict(loadout)
+                attack[field] = value
+                raw["loadouts"] = {"attack": attack, "defense": dict(loadout)}
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    self.load_set(directory, [raw])
+            raw["loadouts"] = {"attack": loadout}
+            with self.assertRaises(ValueError):
+                self.load_set(directory, [raw])
 
     def test_invalid_scenarios_are_rejected_before_benchmark(self):
         with tempfile.TemporaryDirectory() as directory:

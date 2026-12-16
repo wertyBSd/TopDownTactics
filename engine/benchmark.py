@@ -54,6 +54,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                 map_args["team_sizes"] = scenario.team_sizes
             if scenario and scenario.planted_bomb is not None:
                 map_args["planted_bomb"] = scenario.planted_bomb
+            if scenario and scenario.loadouts is not None:
+                map_args["loadouts"] = scenario.loadouts
             if site_policy == "random":
                 match = Match(first, second, team_size=team_size, seed=current_seed,
                               honest_info=honest_info, site_policy=site_policy, **map_args)
