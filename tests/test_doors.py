@@ -337,6 +337,49 @@ class CoverTests(unittest.TestCase):
             combat.fire_weapon(match, actor)
         self.assertEqual(cover.health, config.COVER_MATERIALS["wood"]["health"])
 
+    def test_shootable_objects_block_bullets_and_trigger_their_effect(self):
+        for material in ("barrel", "gas", "alarm"):
+            with self.subTest(material=material):
+                match, cover, actor, other = self.make_cover_match(material)
+                self.assertFalse(match.map.first_wall(actor.pos, other.pos)[1].penetrable)
+                with patch.object(match.rng, "uniform", return_value=0):
+                    for _ in range(10):
+                        actor.fire_timer = 0
+                        combat.fire_weapon(match, actor)
+                        if cover.broken:
+                            break
+                        self.assertEqual(other.hp, 100)
+                self.assertTrue(cover.broken)
+                self.assertTrue(match.map.tile_walkable(21, 2))
+                sound = "alarm" if material == "alarm" else "explosion"
+                self.assertTrue(any(event["kind"] == sound for event in match.sounds))
+                if material == "alarm":
+                    self.assertEqual(other.hp, 100)
+                else:
+                    self.assertLess(other.hp, 100)
+                self.assertEqual(actor.hp, 100)
+
+    def test_explosion_chains_between_nearby_objects_once(self):
+        first = Cover("first", 21, 2, "barrel")
+        second = Cover("second", 22, 2, "barrel")
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1, seed=1,
+                      game_map=GameMap(covers=[first, second]))
+        self.addCleanup(match.close)
+        actor, other = player(match, 0), player(match, 1)
+        put(actor, 650, 80)
+        put(other, 760, 80)
+        with patch.object(match.rng, "uniform", return_value=0):
+            for _ in range(3):
+                actor.fire_timer = 0
+                combat.fire_weapon(match, actor)
+                if first.broken:
+                    break
+        self.assertTrue(first.broken)
+        self.assertTrue(second.broken)
+        self.assertEqual(sum(sound["kind"] == "explosion" for sound in match.sounds), 2)
+        self.assertLess(other.hp, 100)
+        self.assertEqual(actor.hp, 100)
+
 
 if __name__ == "__main__":
     unittest.main()

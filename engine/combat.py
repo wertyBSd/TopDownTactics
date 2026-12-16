@@ -189,8 +189,7 @@ def fire_weapon(match, player: Player) -> None:
         if cover is not None and t <= target_t:
             cover.health -= weapon.damage * damage_falloff(t * weapon.range, weapon.range) * penalty
             if cover.health <= 0:
-                match.map.destroy_cover(cover)
-                match.add_sound(*cover.pos, "breach", player.team, player.pid)
+                destroy_cover(match, cover, player)
         if wall.penetrable:
             if t < target_t:
                 if cover is not None:
@@ -292,6 +291,44 @@ def _explosion_targets(match, x: float, y: float, radius: float):
             continue
         los = match.map.los_clear((x, y), player.pos, match.smokes)
         yield player, distance, los
+
+
+def destroy_cover(match, cover, owner: Optional[Player]) -> None:
+    """Разрушает объект и последовательно обрабатывает цепочку взрывов."""
+    match.map.destroy_cover(cover)
+    pending = [cover]
+    team = owner.team if owner else ""
+    while pending:
+        item = pending.pop()
+        properties = config.COVER_MATERIALS[item.material]
+        if item.material == "alarm":
+            match.add_sound(*item.pos, "alarm", team, -1)
+            continue
+        if "blast_radius" not in properties:
+            match.add_sound(*item.pos, "breach", team, -1)
+            continue
+        radius = properties["blast_radius"]
+        power = properties["blast_damage"]
+        match.add_blast(*item.pos, radius, "he")
+        match.add_sound(*item.pos, "explosion", team, -1)
+        for victim, distance, visible in _explosion_targets(match, *item.pos, radius):
+            if owner is not None and victim.side == owner.side:
+                continue
+            damage = power * (1.0 - distance / radius)
+            if not visible:
+                damage *= config.HE_WALL_FACTOR
+            apply_damage(match, victim, damage, owner, item.material, "explosion")
+        for other in match.map.covers:
+            if other.broken:
+                continue
+            distance = v_dist(item.pos, other.pos)
+            if distance > radius or not match.map.los_clear(
+                    item.pos, other.pos, (), ignored_door=other):
+                continue
+            other.health -= power * (1.0 - distance / radius)
+            if other.health <= 0:
+                match.map.destroy_cover(other)
+                pending.append(other)
 
 
 def explode_he(match, x: float, y: float, owner: Optional[Player]) -> None:

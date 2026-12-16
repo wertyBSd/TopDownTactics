@@ -316,7 +316,9 @@ class Renderer:
                 pygame.draw.line(surface, (124, 82, 50), rect.topleft, rect.bottomright, 2)
         for cover in match.map.covers:
             rect = pygame.Rect(*cover.rect)
-            color = (151, 105, 61) if cover.material == "wood" else (196, 187, 162)
+            color = {"wood": (151, 105, 61), "plaster": (196, 187, 162),
+                     "barrel": (143, 63, 48), "gas": (105, 146, 97),
+                     "alarm": (216, 173, 52)}[cover.material]
             if cover.broken:
                 pygame.draw.line(surface, color, rect.topleft, rect.bottomright, 2)
                 pygame.draw.line(surface, color, rect.topright, rect.bottomleft, 2)

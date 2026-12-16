@@ -92,6 +92,9 @@ WINDOW_DAMAGE_MULT = 0.85
 COVER_MATERIALS = {
     "wood": {"health": 70.0, "damage_mult": 0.65},
     "plaster": {"health": 45.0, "damage_mult": 0.8},
+    "barrel": {"health": 40.0, "damage_mult": 0.0, "blast_radius": 110.0, "blast_damage": 75.0},
+    "gas": {"health": 35.0, "damage_mult": 0.0, "blast_radius": 160.0, "blast_damage": 105.0},
+    "alarm": {"health": 25.0, "damage_mult": 0.0},
 }
 
 # Слух
@@ -117,6 +120,7 @@ SOUND_BEARING_ERROR = {
     "door": 15.0,
     "breach": 8.0,
     "grenade_bounce": 20.0,
+    "alarm": 10.0,
 }
 SOUND_OCCLUDED_RADIUS_MULT = 0.55
 SOUND_OCCLUDED_ERROR_MULT = 1.8

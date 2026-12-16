@@ -37,6 +37,7 @@ SOUND_RADIUS = {
     "door": 500.0,
     "breach": 900.0,
     "grenade_bounce": 300.0,
+    "alarm": 1400.0,
 }
 
 #: Для этих звуков сторона источника очевидна (закладка/разминирование).
@@ -191,7 +192,8 @@ class StateBuilder:
                     nav[cover.r][cover.c] = 0
                     x, y, w, h = cover.rect
                     walls.append({"x": x, "y": y, "w": w, "h": h,
-                                  "penetrable": True, "material": cover.material})
+                                  "penetrable": config.COVER_MATERIALS[cover.material]["damage_mult"] > 0,
+                                  "material": cover.material})
             state["doors"] = doors
             state["covers"] = covers
             state["walls"] = walls

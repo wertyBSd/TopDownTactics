@@ -134,7 +134,9 @@ class Cover:
 
 
 def default_covers() -> List[Cover]:
-    return [Cover("wood_a", 6, 6, "wood"), Cover("plaster_b", 34, 17, "plaster")]
+    return [Cover("wood_a", 6, 6, "wood"), Cover("plaster_b", 34, 17, "plaster"),
+            Cover("barrel_long", 9, 2, "barrel"), Cover("gas_mid", 27, 12, "gas"),
+            Cover("alarm_b", 35, 18, "alarm")]
 
 
 def _carve(grid: List[List[int]], c0: int, r0: int, c1: int, r1: int) -> None:
@@ -283,7 +285,8 @@ class GameMap:
             Wall(*door.rect, penetrable=door.kind == "window",
                  transparent=door.kind == "window")
             for door in self.doors if door.state == "closed"
-        ] + [Wall(*cover.rect, penetrable=True) for cover in self.covers if not cover.broken]
+        ] + [Wall(*cover.rect, penetrable=config.COVER_MATERIALS[cover.material]["damage_mult"] > 0)
+             for cover in self.covers if not cover.broken]
         self.wall_rects = [wall.rect for wall in self.walls]
 
     def set_door_state(self, door: Door, state: str) -> None:
