@@ -193,6 +193,30 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "недостаточно"):
                 scenario.create_map(100)
 
+    def test_external_doors_have_independent_round_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            raw["doors"] = [{"id": "test", "cell": [21, 2], "state": "closed"}]
+            scenario = self.load_set(directory, [raw])[0]
+            first = scenario.create_map(3)
+            second = scenario.create_map(3)
+            self.assertFalse(first.tile_walkable(21, 2))
+            first.set_door_state(first.doors[0], "broken")
+            self.assertTrue(first.tile_walkable(21, 2))
+            self.assertFalse(second.tile_walkable(21, 2))
+            first.reset_doors()
+            self.assertFalse(first.tile_walkable(21, 2))
+
+            for invalid in (
+                    [{"id": "test", "cell": [True, 2]}],
+                    [{"id": "test", "cell": [0, 0]}],
+                    [{"id": "test", "cell": [21, 2], "state": "broken"}],
+                    [{"id": "test", "cell": [21, 2]}, {"id": "test", "cell": [31, 14]}],
+            ):
+                raw["doors"] = invalid
+                with self.subTest(doors=invalid), self.assertRaises(ValueError):
+                    self.load_set(directory, [raw])
+
     def test_external_scenario_replays_real_headless_matches(self):
         with tempfile.TemporaryDirectory() as directory:
             scenario = self.load_set(directory, [self.scenario_data()])[0]

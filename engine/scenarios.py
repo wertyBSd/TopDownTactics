@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .map import COLS, ROWS, TILE, GameMap, Site
+from .map import COLS, ROWS, TILE, Door, GameMap, Site
 
 
 def _number(value: Any, label: str) -> float:
@@ -31,6 +31,14 @@ def _point(value: Any, label: str) -> tuple[float, float]:
 
 
 @dataclass(frozen=True)
+class ScenarioDoor:
+    id: str
+    c: int
+    r: int
+    state: str
+
+
+@dataclass(frozen=True)
 class Scenario:
     name: str
     tiles: tuple[tuple[int, ...], ...]
@@ -38,6 +46,7 @@ class Scenario:
     defense_spawns: tuple[tuple[float, float], ...]
     sites: tuple[Site, ...]
     digest: str
+    doors: tuple[ScenarioDoor, ...] = ()
 
     def create_map(self, team_size: int) -> GameMap:
         if min(len(self.attack_spawns), len(self.defense_spawns)) < team_size:
@@ -47,6 +56,7 @@ class Scenario:
             sites=list(self.sites),
             attack_spawns=list(self.attack_spawns),
             defense_spawns=list(self.defense_spawns),
+            doors=[Door(door.id, door.c, door.r, door.state) for door in self.doors],
         )
 
 
@@ -83,10 +93,26 @@ def _parse_scenario(raw: Any) -> Scenario:
         sites.append(Site(item["name"], x, y, radius))
     if {site.name for site in sites} != {"A", "B"}:
         raise ValueError(f"{name}: нужны разные точки A и B")
+    raw_doors = raw.get("doors", [])
+    if not isinstance(raw_doors, list):
+        raise ValueError(f"{name}: doors должен быть списком")
+    doors = []
+    for entry in raw_doors:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{name}: дверь должна быть объектом")
+        door_id = entry.get("id")
+        cell = entry.get("cell")
+        status = entry.get("state", "open")
+        if (not isinstance(door_id, str) or not door_id.strip() or
+                not isinstance(cell, list) or len(cell) != 2 or
+                any(type(coordinate) is not int for coordinate in cell) or
+                status not in ("open", "closed")):
+            raise ValueError(f"{name}: некорректное описание двери")
+        doors.append(ScenarioDoor(door_id, cell[0], cell[1], status))
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"),
                                       ensure_ascii=False).encode("utf-8")).hexdigest()
     scenario = Scenario(name, tuple(tuple(row) for row in tiles),
-                        spawns[0], spawns[1], tuple(sites), digest)
+                        spawns[0], spawns[1], tuple(sites), digest, tuple(doors))
     scenario.create_map(1)
     return scenario
 
