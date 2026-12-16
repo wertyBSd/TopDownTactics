@@ -183,6 +183,7 @@ class Match:
         self.events: List[dict] = []
         self.killfeed: List[dict] = []
         self.buy_log: List[dict] = []
+        self.economy_history: List[dict] = []
         self.grenades_thrown = [0 for _ in self.teams]
         self.position_heatmaps: List[Dict[Tuple[int, int], int]] = [{}, {}]
         self.trade_kills = [0, 0]
@@ -411,11 +412,24 @@ class Match:
         else:
             self.bomb.reset(None, (self.map.width / 2, self.map.height / 2))
 
+        self.economy_history.append({
+            "round": number,
+            "sides": {team.name: team.side for team in self.teams},
+            "players": {team.name: [player.name for player in team.players] for team in self.teams},
+            "before_buy": self._economy_snapshot(),
+            "after_buy": None,
+            "before_award": None,
+            "after_award": None,
+        })
         self._add_event("round", f"Раунд {number}: закупка")
         self._bot_buy_intents()
         if not self._finish_bot_failures():
             self._bot_round_start()
             self._finish_bot_failures()
+        self.economy_history[-1]["after_buy"] = self._economy_snapshot()
+
+    def _economy_snapshot(self) -> dict:
+        return {team.name: [player.money for player in team.players] for team in self.teams}
 
     def _bot_buy_intents(self) -> None:
         """Собирает намерения всех игроков до начала индивидуальных закупок."""
@@ -482,11 +496,13 @@ class Match:
         if self.stuck_tracker is not None:
             self.stuck_tracker.finish_all()
 
+        self.economy_history[-1]["before_award"] = self._economy_snapshot()
         winner_team.score += 1
         winner_team.loss_streak = 0
         loser_team.loss_streak += 1
         economy.award_win(winner_team.players)
         bonus = economy.award_loss(loser_team.players, loser_team.loss_streak)
+        self.economy_history[-1]["after_award"] = self._economy_snapshot()
 
         self.round_state.phase = round_rules.ENDED
         self.round_state.end_left = config.ROUND_END_TIME

@@ -57,6 +57,7 @@ class BenchmarkTests(unittest.TestCase):
                     for index, team in enumerate((first, second))
                 ]
                 self.buy_log = [{"team": first.name, "item": " ARMOR ", "ok": True}]
+                self.economy_history = []
                 self.grenades_thrown = [4, 2]
                 self.position_heatmaps = [{}, {}]
                 self.trade_kills = [0, 0]
@@ -130,6 +131,7 @@ class BenchmarkTests(unittest.TestCase):
                     for index, team in enumerate((first, second))
                 ]
                 self.buy_log = []
+                self.economy_history = []
                 self.grenades_thrown = [0, 0]
                 self.position_heatmaps = [{}, {}]
                 self.trade_kills = [0, 0]
@@ -183,6 +185,33 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(entry["trades"][second], {"kills": 1, "deaths": 0})
         for team in ("alpha", "beta"):
             self.assertEqual(report["summary"][team]["trade_ratio"], 1.0)
+
+    def test_economy_history_records_purchases_rewards_and_incomplete_rounds(self):
+        class ArmorBot(IdleBot):
+            def buy(self, state):
+                return ["armor"]
+
+        match = Match(make_spec("alpha", ArmorBot), make_spec("beta"), team_size=1, seed=7)
+        try:
+            history = match.economy_history[0]
+            self.assertEqual(history["players"], {"alpha": ["alpha-1"], "beta": ["beta-1"]})
+            self.assertEqual(history["before_buy"]["alpha"][0] - history["after_buy"]["alpha"][0], 650)
+            self.assertEqual(history["before_buy"]["beta"], history["after_buy"]["beta"])
+            self.assertIsNone(history["before_award"])
+            self.assertIsNone(history["after_award"])
+            match.teams[0].players[0].money += 100
+            match._finish_round(config.ATTACK, "elimination")
+            self.assertEqual(history["before_award"]["alpha"][0],
+                             history["after_buy"]["alpha"][0] + 100)
+            self.assertEqual(history["after_award"]["alpha"][0], match.teams[0].players[0].money)
+            self.assertGreater(history["after_award"]["beta"][0], history["before_award"]["beta"][0])
+        finally:
+            match.close()
+
+        with patch("engine.match.Match.run_to_end", lambda current: current.result()):
+            report = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 1, 1)
+        self.assertEqual(len(report["matches"][0]["economy_history"]), 1)
+        self.assertIsNone(report["matches"][0]["economy_history"][0]["after_award"])
 
     def test_radio_statistics_count_acceptance_without_inferring_usage(self):
         def finish(match):

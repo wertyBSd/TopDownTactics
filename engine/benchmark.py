@@ -102,6 +102,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                     "errors": errors,
                     "timeouts": timeouts,
                     "spending": spending,
+                    "economy_history": match.economy_history,
                     "decisions": decisions,
                     "grenades_thrown": grenades_thrown,
                     "heatmaps": {

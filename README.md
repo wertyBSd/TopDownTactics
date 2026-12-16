@@ -214,6 +214,11 @@ python main.py --tournament --teams my_bot,ak_bot,awp_bot --size 3
 `information_use_ratio` и `decision_quality` равны `null`: действия бота
 сами по себе не доказывают, какая информация повлияла на решение или какое
 решение было оптимальным.
+В `matches[].economy_history` для каждого начатого раунда приведены стороны,
+имена игроков и их деньги до и после закупки (`before_buy`, `after_buy`), а
+также до и после наград (`before_award`, `after_award`). Массивы денег
+следуют порядку игроков соответствующей команды. При техническом поражении
+незавершённого раунда отсутствующие снимки наград имеют значение `null`.
 
 Внешний набор передаётся через `--bench-scenarios C:\path\scenarios.json`.
 Команда `python main.py --bench my_bot ak_bot --bench-suite --seed 42`
