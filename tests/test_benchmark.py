@@ -212,11 +212,14 @@ class BenchmarkTests(unittest.TestCase):
     def test_external_doors_have_independent_round_state(self):
         with tempfile.TemporaryDirectory() as directory:
             raw = self.scenario_data()
-            raw["doors"] = [{"id": "test", "cell": [21, 2], "state": "closed"}]
+            raw["doors"] = [{"id": "test", "cell": [21, 2], "state": "closed",
+                             "kind": "window"}]
             scenario = self.load_set(directory, [raw])[0]
             first = scenario.create_map(3)
             second = scenario.create_map(3)
             self.assertFalse(first.tile_walkable(21, 2))
+            self.assertTrue(first.tile_transparent(21, 2))
+            self.assertEqual(first.doors[0].kind, "window")
             first.set_door_state(first.doors[0], "broken")
             self.assertTrue(first.tile_walkable(21, 2))
             self.assertFalse(second.tile_walkable(21, 2))
@@ -227,6 +230,7 @@ class BenchmarkTests(unittest.TestCase):
                     [{"id": "test", "cell": [True, 2]}],
                     [{"id": "test", "cell": [0, 0]}],
                     [{"id": "test", "cell": [21, 2], "state": "broken"}],
+                    [{"id": "test", "cell": [21, 2], "kind": "invalid"}],
                     [{"id": "test", "cell": [21, 2]}, {"id": "test", "cell": [31, 14]}],
             ):
                 raw["doors"] = invalid

@@ -177,20 +177,20 @@ def fire_weapon(match, player: Player) -> None:
     solid_t = 1.0
     penalty = 1.0
     for t, wall in match.map.ray_hits(start, end):
+        door = next((item for item in match.map.doors
+                     if item.state == "closed" and item.rect == wall.rect), None)
+        if door is not None and t <= target_t:
+            door.health -= weapon.damage * damage_falloff(t * weapon.range, weapon.range) * penalty
+            if door.health <= 0:
+                match.map.set_door_state(door, "broken")
+                match.add_sound(*door.pos, "breach", player.team, player.pid)
         if wall.penetrable:
             if t < target_t:
-                penalty *= weapon.penetration
+                penalty *= config.WINDOW_DAMAGE_MULT if wall.transparent else weapon.penetration
             continue
         solid_t = t
         if t <= target_t:
             target = None
-            door = next((item for item in match.map.doors
-                         if item.state == "closed" and item.rect == wall.rect), None)
-            if door is not None:
-                door.health -= weapon.damage * damage_falloff(t * weapon.range, weapon.range) * penalty
-                if door.health <= 0:
-                    match.map.set_door_state(door, "broken")
-                    match.add_sound(*door.pos, "breach", player.team, player.pid)
         break
 
     if target is not None:

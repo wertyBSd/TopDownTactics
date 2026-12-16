@@ -36,6 +36,7 @@ class ScenarioDoor:
     c: int
     r: int
     state: str
+    kind: str = "door"
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,7 @@ class Scenario:
             sites=list(self.sites),
             attack_spawns=list(self.attack_spawns),
             defense_spawns=list(self.defense_spawns),
-            doors=[Door(door.id, door.c, door.r, door.state) for door in self.doors],
+            doors=[Door(door.id, door.c, door.r, door.state, door.kind) for door in self.doors],
         )
 
 
@@ -103,12 +104,13 @@ def _parse_scenario(raw: Any) -> Scenario:
         door_id = entry.get("id")
         cell = entry.get("cell")
         status = entry.get("state", "open")
+        kind = entry.get("kind", "door")
         if (not isinstance(door_id, str) or not door_id.strip() or
                 not isinstance(cell, list) or len(cell) != 2 or
                 any(type(coordinate) is not int for coordinate in cell) or
-                status not in ("open", "closed")):
+                status not in ("open", "closed") or kind not in ("door", "window")):
             raise ValueError(f"{name}: некорректное описание двери")
-        doors.append(ScenarioDoor(door_id, cell[0], cell[1], status))
+        doors.append(ScenarioDoor(door_id, cell[0], cell[1], status, kind))
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"),
                                       ensure_ascii=False).encode("utf-8")).hexdigest()
     scenario = Scenario(name, tuple(tuple(row) for row in tiles),

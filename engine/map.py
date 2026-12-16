@@ -42,6 +42,7 @@ class Wall:
     w: float
     h: float
     penetrable: bool = False
+    transparent: bool = False
 
     @property
     def rect(self) -> Tuple[float, float, float, float]:
@@ -74,6 +75,7 @@ class Door:
     c: int
     r: int
     state: str = "open"
+    kind: str = "door"
     initial_state: str = field(init=False)
     health: float = field(default=config.DOOR_HEALTH, init=False)
 
@@ -83,7 +85,14 @@ class Door:
             raise ValueError("Некорректный идентификатор или координаты двери")
         if self.state not in ("open", "closed"):
             raise ValueError(f"Некорректное состояние двери: {self.state}")
+        if self.kind not in ("door", "window"):
+            raise ValueError(f"Некорректный тип объекта: {self.kind}")
         self.initial_state = self.state
+        self.health = self.max_health
+
+    @property
+    def max_health(self) -> float:
+        return config.WINDOW_HEALTH if self.kind == "window" else config.DOOR_HEALTH
 
     @property
     def pos(self) -> Vec:
@@ -95,7 +104,8 @@ class Door:
 
 
 def default_doors() -> List[Door]:
-    return [Door("long", 21, 2), Door("connector_b", 31, 14)]
+    return [Door("long", 21, 2), Door("connector_b", 31, 14),
+            Door("window_b", 30, 15, kind="window")]
 
 
 def _carve(grid: List[List[int]], c0: int, r0: int, c1: int, r1: int) -> None:
@@ -234,8 +244,12 @@ class GameMap:
     def _refresh_doors(self) -> None:
         self.closed_door_cells = {(door.c, door.r) for door in self.doors
                                   if door.state == "closed"}
+        self.opaque_door_cells = {(door.c, door.r) for door in self.doors
+                                  if door.state == "closed" and door.kind == "door"}
         self.walls = self.static_walls + [
-            Wall(*door.rect) for door in self.doors if door.state == "closed"
+            Wall(*door.rect, penetrable=door.kind == "window",
+                 transparent=door.kind == "window")
+            for door in self.doors if door.state == "closed"
         ]
         self.wall_rects = [wall.rect for wall in self.walls]
 
@@ -250,7 +264,7 @@ class GameMap:
     def reset_doors(self) -> None:
         for door in self.doors:
             door.state = door.initial_state
-            door.health = config.DOOR_HEALTH
+            door.health = door.max_health
         self._refresh_doors()
 
     # ------------------------------------------------------------------
@@ -282,6 +296,11 @@ class GameMap:
         if not (0 <= c < COLS and 0 <= r < ROWS):
             return False
         return self.tiles[r][c] == EMPTY and (c, r) not in self.closed_door_cells
+
+    def tile_transparent(self, c: int, r: int) -> bool:
+        """Проверяет проницаемость клетки для зрения, независимо от движения."""
+        return (0 <= c < COLS and 0 <= r < ROWS and self.tiles[r][c] == EMPTY
+                and (c, r) not in self.opaque_door_cells)
 
     def walkable_circle(self, x: float, y: float, radius: float = config.PLAYER_RADIUS) -> bool:
         if x < radius or y < radius or x > self.width - radius or y > self.height - radius:
@@ -368,7 +387,7 @@ class GameMap:
             c, r = int(x0 // TILE), int(y0 // TILE)
             if (0 <= c < COLS and 0 <= r < ROWS and
                     (tiles[r][c] != EMPTY or
-                     ((c, r) in self.closed_door_cells and
+                     ((c, r) in self.opaque_door_cells and
                       (ignored_door is None or (c, r) != (ignored_door.c, ignored_door.r))))):
                 return False
             return True
@@ -388,7 +407,7 @@ class GameMap:
             if not (0 <= c < COLS and 0 <= r < ROWS):
                 break
             if (tiles[r][c] != EMPTY or
-                    ((c, r) in self.closed_door_cells and
+                    ((c, r) in self.opaque_door_cells and
                      (ignored_door is None or (c, r) != (ignored_door.c, ignored_door.r)))):
                 return False
             if t_max_x < t_max_y:

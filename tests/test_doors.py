@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from engine import bot_api, combat, config
 from engine.map import Door, GameMap, TILE
-from tests.helpers import make_match, player, put
+from engine.match import Match
+from tests.helpers import make_match, make_spec, player, put
 from ui.renderer import ray_end
 
 
@@ -193,6 +194,67 @@ class DoorTests(unittest.TestCase):
         game_map.reset_doors()
         self.assertEqual(door.state, "closed")
         self.assertFalse(game_map.tile_walkable(21, 2))
+
+
+class WindowTests(unittest.TestCase):
+    def setUp(self):
+        self.window = Door("glass", 21, 2, "closed", "window")
+        self.match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                           seed=1, game_map=GameMap(doors=[self.window]))
+        self.addCleanup(self.match.close)
+        self.actor = player(self.match, 0)
+        self.other = player(self.match, 1)
+        put(self.actor, 650, 80)
+        put(self.other, 736, 80, math.pi)
+
+    def test_closed_window_blocks_movement_but_not_vision(self):
+        game_map = self.match.map
+        self.assertFalse(game_map.walkable_circle(*self.window.pos))
+        self.assertTrue(game_map.los_clear(self.actor.pos, self.other.pos))
+        self.assertEqual(ray_end(game_map, *self.actor.pos, 0, 100), (750, 80))
+        state = self.match.state_builder.build(self.actor)
+        self.assertEqual(state["doors"][0]["kind"], "window")
+        self.assertEqual(state["nav"][2][21], 0)
+        self.assertTrue(bot_api.has_los(state, self.actor.pos, self.other.pos))
+        self.assertFalse(bot_api.point_walkable(state, self.window.pos))
+        self.assertTrue(state["enemies"])
+
+    def test_shot_penetrates_and_breaks_glass_with_damage_penalty(self):
+        self.other.has_helmet = True
+        with patch.object(self.match.rng, "uniform", return_value=0), \
+             patch("engine.combat.apply_damage", wraps=combat.apply_damage) as damage:
+            combat.fire_weapon(self.match, self.actor)
+            glass_damage = damage.call_args.args[2]
+            self.assertEqual(self.window.state, "broken")
+            self.assertTrue(self.match.map.tile_walkable(21, 2))
+            self.actor.fire_timer = 0
+            self.other.hp = 100
+            combat.fire_weapon(self.match, self.actor)
+        self.assertAlmostEqual(glass_damage, damage.call_args.args[2] * config.WINDOW_DAMAGE_MULT)
+        self.assertEqual(sum(sound["kind"] == "breach" for sound in self.match.sounds), 1)
+        self.match._start_round(2)
+        self.assertEqual(self.window.state, "closed")
+        self.assertEqual(self.window.health, config.WINDOW_HEALTH)
+
+    def test_window_behind_target_is_not_damaged(self):
+        put(self.other, 660, 80)
+        with patch.object(self.match.rng, "uniform", return_value=0):
+            combat.fire_weapon(self.match, self.actor)
+        self.assertEqual(self.window.health, config.WINDOW_HEALTH)
+        self.assertEqual(self.window.state, "closed")
+
+    def test_unseen_break_preserves_personal_geometry_until_observed(self):
+        self.match.state_builder.build(self.actor)
+        self.actor.blind = 1
+        with patch.object(self.match.rng, "uniform", return_value=0):
+            combat.fire_weapon(self.match, self.actor)
+        state = self.match.state_builder.build(self.actor)
+        self.assertEqual(state["doors"][0]["state"], "closed")
+        self.assertEqual(state["nav"][2][21], 0)
+        self.actor.blind = 0
+        state = self.match.state_builder.build(self.actor)
+        self.assertEqual(state["doors"][0]["state"], "broken")
+        self.assertEqual(state["nav"][2][21], 1)
 
 
 if __name__ == "__main__":

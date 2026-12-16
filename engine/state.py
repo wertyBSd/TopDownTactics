@@ -162,11 +162,13 @@ class StateBuilder:
                 if door.id not in observed:
                     continue
                 status = observed[door.id]
-                doors.append({"id": door.id, "pos": door.pos, "state": status})
+                doors.append({"id": door.id, "pos": door.pos, "state": status, "kind": door.kind})
                 if status == "closed":
                     nav[door.r][door.c] = 0
                     x, y, w, h = door.rect
-                    walls.append({"x": x, "y": y, "w": w, "h": h, "penetrable": False})
+                    walls.append({"x": x, "y": y, "w": w, "h": h,
+                                  "penetrable": door.kind == "window",
+                                  "transparent": door.kind == "window"})
             state["doors"] = doors
             state["walls"] = walls
             state["nav"] = nav
@@ -248,6 +250,8 @@ class StateBuilder:
             "scope_view_range": config.SCOPE_VIEW_RANGE,
             "scope_fov": config.SCOPE_FOV,
             "door_health": config.DOOR_HEALTH,
+            "window_health": config.WINDOW_HEALTH,
+            "window_damage_mult": config.WINDOW_DAMAGE_MULT,
             "defuse_time": config.DEFUSE_TIME,
             "defuse_kit_mult": config.DEFUSE_KIT_MULT,
             "armor_absorb": config.ARMOR_ABSORB,

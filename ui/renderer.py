@@ -148,7 +148,7 @@ def ray_end(game_map, x: float, y: float, angle: float, distance: float) -> Tupl
     dy = math.sin(angle) * distance
     c = int(x // TILE)
     r = int(y // TILE)
-    if not game_map.tile_walkable(c, r):
+    if not game_map.tile_transparent(c, r):
         return (x, y)
 
     step_c = 1 if dx > 0 else -1
@@ -172,7 +172,7 @@ def ray_end(game_map, x: float, y: float, angle: float, distance: float) -> Tupl
             break
         if not (0 <= c < COLS and 0 <= r < ROWS):
             break
-        if not game_map.tile_walkable(c, r):
+        if not game_map.tile_transparent(c, r):
             return (x + dx * min(1.0, t), y + dy * min(1.0, t))
     return (x + dx, y + dy)
 
@@ -298,6 +298,15 @@ class Renderer:
     def _draw_doors(self, surface: pygame.Surface, match) -> None:
         for door in match.map.doors:
             rect = pygame.Rect(*door.rect)
+            if door.kind == "window":
+                if door.state == "closed":
+                    pygame.draw.rect(surface, (94, 166, 185), rect)
+                    pygame.draw.rect(surface, (187, 225, 233), rect, 2)
+                elif door.state == "open":
+                    pygame.draw.rect(surface, (94, 166, 185), rect, 2)
+                else:
+                    pygame.draw.line(surface, (94, 166, 185), rect.topleft, rect.bottomright, 2)
+                continue
             if door.state == "closed":
                 pygame.draw.rect(surface, (126, 78, 42), rect)
                 pygame.draw.rect(surface, (218, 175, 105), rect, 2)

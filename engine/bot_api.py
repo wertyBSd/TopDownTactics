@@ -182,7 +182,7 @@ def _circle_hits_segment(a: Vec, b: Vec, center: Vec, radius: float) -> bool:
 def has_los(state: dict, a: Vec, b: Vec) -> bool:
     """Прямая видимость: стены (любые) и дым блокируют."""
     for wall in state.get("walls", ()):
-        if _wall_blocks_segment(a, b, wall):
+        if not wall.get("transparent", False) and _wall_blocks_segment(a, b, wall):
             return False
     for smoke in state.get("smokes", ()):
         if _circle_hits_segment(a, b, (smoke[0], smoke[1]), smoke[2]):
