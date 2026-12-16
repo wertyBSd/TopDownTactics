@@ -241,6 +241,23 @@ class Match:
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
                 team_separation=self.team_separation,
+                initial_failures=[
+                    {
+                        "bundle_errors": list(team.bundle.errors),
+                        "constructor_timeouts": team.bundle.constructor_timeouts,
+                        "players": [
+                            None if player.runner is None else {
+                                "errors": player.runner.errors,
+                                "total_errors": player.runner.total_errors,
+                                "timeouts": player.runner.timeouts,
+                                "timed_out": player.runner.timed_out,
+                                "last_error": player.runner.last_error,
+                                "dead": player.runner.dead,
+                                "disabled": player.runner.disabled,
+                            } for player in team.players
+                        ],
+                    } for team in self.teams
+                ],
                 planted_bomb=asdict(self.planted_bomb) if self.planted_bomb else None,
                 loadouts=[asdict(item) for item in self.loadouts] if self.loadouts else None,
                 map={
@@ -394,7 +411,9 @@ class Match:
             self.trace.write("return", tick=self.tick_count, round=self.round_no,
                              player=player.pid, method=method, value=result,
                              state_after=args[0], errors=runner.total_errors,
-                             timeouts=runner.timeouts, timed_out=runner.timed_out)
+                             timeouts=runner.timeouts, timed_out=runner.timed_out,
+                             runner_errors=runner.errors, last_error=runner.last_error,
+                             dead=runner.dead, disabled=runner.disabled)
         return result
 
     # ------------------------------------------------------------------

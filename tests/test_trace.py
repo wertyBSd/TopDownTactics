@@ -9,6 +9,7 @@ from unittest.mock import patch
 import main
 from engine import config
 from engine.loader import discover_bots
+from engine.sandbox import BotRunner, BotTimeout
 from tests.helpers import IdleBot, make_spec
 
 
@@ -33,6 +34,14 @@ class TraceTests(unittest.TestCase):
                 original = path.read_text(encoding="utf-8")
                 self.assertEqual(main.main(args), 2)
                 self.assertEqual(path.read_text(encoding="utf-8"), original)
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
+                entries = [json.loads(line) for line in original.splitlines()]
+                entries[0].pop("initial_failures")
+                for entry in entries:
+                    if entry["type"] == "return":
+                        for key in ("runner_errors", "last_error", "dead", "disabled"):
+                            entry.pop(key)
+                path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
                 entries = [json.loads(line) for line in original.splitlines()]
                 call = next(entry for entry in entries if entry["type"] == "call")
@@ -68,7 +77,7 @@ class TraceTests(unittest.TestCase):
             self.assertEqual(main.main(["--trace", "unused.jsonl"]), 2)
             self.assertEqual(main.main(["--verify-trace", "unused.jsonl", "--seed", "1"]), 2)
 
-    def test_trace_with_bot_failure_is_explicitly_unsupported(self):
+    def test_trace_replays_setup_failure(self):
         class BadBot(IdleBot):
             def setup(self, info):
                 raise ValueError("failed")
@@ -79,10 +88,52 @@ class TraceTests(unittest.TestCase):
             with patch.object(main, "discover_bots", return_value=specs), \
                  patch.object(main, "_save_report", return_value=Path("report.txt")), \
                  contextlib.redirect_stdout(io.StringIO()), \
-                 contextlib.redirect_stderr(io.StringIO()) as errors:
+                 contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main.main(["--match", "broken", "idle", "--trace", str(path)]), 0)
-                self.assertEqual(main.main(["--verify-trace", str(path)]), 2)
-            self.assertIn("технических поражений", errors.getvalue())
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
+
+    def test_trace_replays_constructor_failure(self):
+        class BadBot(IdleBot):
+            def __init__(self):
+                raise ValueError("constructor failed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.jsonl"
+            specs = [make_spec("broken", BadBot), make_spec("idle")]
+            with patch.object(main, "discover_bots", return_value=specs), \
+                 patch.object(main, "_save_report", return_value=Path("report.txt")), \
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main.main(["--match", "broken", "idle", "--trace", str(path)]), 0)
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
+
+    def test_trace_replays_update_failures_and_timeouts(self):
+        class BadBot(IdleBot):
+            def update(self, state):
+                raise ValueError("update failed")
+
+        original_call = BotRunner.call
+
+        def late_timeout(runner, method, *args, **kwargs):
+            if runner.team == "broken" and method == "update":
+                runner.timed_out = True
+                runner.last_error = "timeout"
+                raise BotTimeout()
+            return original_call(runner, method, *args, **kwargs)
+
+        for bot, timeout in ((BadBot, False), (IdleBot, True)):
+            with self.subTest(timeout=timeout), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "trace.jsonl"
+                specs = [make_spec("broken", bot), make_spec("idle")]
+                with patch.object(main, "discover_bots", return_value=specs), \
+                     patch.object(main, "_save_report", return_value=Path("report.txt")), \
+                     patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2, WINS_TO_WIN=1), \
+                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    if timeout:
+                        with patch.object(BotRunner, "call", late_timeout):
+                            self.assertEqual(main.main(["--match", "broken", "idle", "--trace", str(path)]), 0)
+                    else:
+                        self.assertEqual(main.main(["--match", "broken", "idle", "--trace", str(path)]), 0)
+                    self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
 
     def test_trace_replays_real_bots_with_random_active_site(self):
         specs = [spec for spec in discover_bots() if spec.name in ("greedy_bot", "turtle_bot")]

@@ -34,7 +34,7 @@ class _Playback:
             raise ReplayError(f"строка {self.line}: ожидался объект")
         return event
 
-    def call(self, player, method: str, state: dict) -> object:
+    def call(self, player, method: str, state: dict) -> tuple[object, dict]:
         call = self.next()
         if call.get("type") == "result":
             raise ReplayError("воспроизведение технических поражений пока не поддерживается")
@@ -50,15 +50,16 @@ class _Playback:
                 response.get("method") != method or response.get("tick") != call["tick"] or
                 response.get("round") != call["round"]):
             raise ReplayError(f"строка {self.line}: ответ не соответствует вызову")
-        if response.get("errors") or response.get("timeouts") or response.get("timed_out"):
-            raise ReplayError("воспроизведение ошибок и таймаутов ботов пока не поддерживается")
         after = response.get("state_after")
-        if not isinstance(after, dict) or "value" not in response:
+        if (not isinstance(after, dict) or "value" not in response or
+                type(response.get("errors")) is not int or
+                type(response.get("timeouts")) is not int or
+                type(response.get("timed_out")) is not bool):
             raise ReplayError(f"строка {self.line}: неполный ответ")
         if after != actual:
             state.clear()
             state.update(after)
-        return response["value"]
+        return response["value"], response
 
 
 class _ReplayBot:
@@ -67,12 +68,45 @@ class _ReplayBot:
 
 
 class _ReplayMatch(Match):
-    def __init__(self, playback: _Playback, *args, **kwargs) -> None:
+    def __init__(self, playback: _Playback, initial_failures, *args, **kwargs) -> None:
         self.playback = playback
+        self.initial_failures = initial_failures
         super().__init__(*args, **kwargs)
 
+    def _create_players(self, team_a, team_b) -> None:
+        super()._create_players(team_a, team_b)
+        if self.initial_failures is None:
+            return
+        if len(self.initial_failures) != len(self.teams):
+            raise ReplayError("неверное число команд в initial_failures")
+        for team, saved in zip(self.teams, self.initial_failures):
+            team.bundle.errors = list(saved["bundle_errors"])
+            team.bundle.constructor_timeouts = saved["constructor_timeouts"]
+            if len(saved["players"]) != len(team.players):
+                raise ReplayError("неверное число игроков в initial_failures")
+            for player, status in zip(team.players, saved["players"]):
+                if status is None:
+                    player.runner = None
+                else:
+                    for key in ("errors", "total_errors", "timeouts", "timed_out",
+                                "last_error", "dead", "disabled"):
+                        setattr(player.runner, key, status[key])
+
     def _call_bot(self, player, method: str, *args, timeout=None):
-        return self.playback.call(player, method, args[0])
+        value, response = self.playback.call(player, method, args[0])
+        if response.get("errors") or response.get("timeouts") or response.get("timed_out"):
+            required = ("runner_errors", "last_error", "dead", "disabled")
+            if any(key not in response for key in required):
+                raise ReplayError("в журнале отсутствует состояние неисправного бота")
+        runner = player.runner
+        runner.total_errors = response["errors"]
+        runner.timeouts = response["timeouts"]
+        runner.timed_out = response["timed_out"]
+        runner.errors = response.get("runner_errors", runner.errors)
+        runner.last_error = response.get("last_error", runner.last_error)
+        runner.dead = response.get("dead", runner.dead)
+        runner.disabled = response.get("disabled", runner.disabled)
+        return value
 
 
 def verify_replay(path: Path) -> dict:
@@ -102,7 +136,8 @@ def verify_replay(path: Path) -> dict:
             loadouts = header["loadouts"]
             loadouts = tuple(ScenarioLoadout(**item) for item in loadouts) if loadouts else None
             match = _ReplayMatch(
-                playback, teams[0], teams[1], team_size=header["team_size"],
+                playback, header.get("initial_failures"), teams[0], teams[1],
+                team_size=header["team_size"],
                 team_sizes=tuple(header["team_sizes"]), seed=header["seed"], game_map=game_map,
                 honest_info=header["honest_info"], mode=header["mode"],
                 site_policy=header["site_policy"], team_separation=header["team_separation"],
@@ -117,8 +152,6 @@ def verify_replay(path: Path) -> dict:
         expected = playback.next()
         if expected.get("type") != "result":
             raise ReplayError(f"строка {playback.line}: ожидался итог матча")
-        if expected.get("bot_failures"):
-            raise ReplayError("воспроизведение технических поражений пока не поддерживается")
         if expected.get("result") != json.loads(json.dumps(actual_result, allow_nan=False)):
             raise ReplayError("итог воспроизведения отличается от записи")
         if stream.read(1):
