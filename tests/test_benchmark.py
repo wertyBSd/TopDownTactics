@@ -139,6 +139,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIsNone(failed_only["summary"]["alpha"]["decision_mean_ms"])
         self.assertIsNone(failed_only["summary"]["alpha"]["spending_per_round_win"])
         self.assertIsNone(failed_only["summary"]["alpha"]["grenades_per_round_win"])
+        self.assertIsNone(failed_only["summary"]["alpha"]["plant_conversion"])
 
     def test_cli_passes_benchmark_arguments(self):
         specs = [make_spec("alpha"), make_spec("beta")]
@@ -309,6 +310,11 @@ class BenchmarkTests(unittest.TestCase):
             defender.x, defender.y = match.bomb.pos
             round_rules.update_defuse(match, defender, True, config.DEFUSE_TIME)
             self.assertEqual(match.bomb.state, "defused")
+            match._finish_round(config.DEFENSE, "bomb_defused")
+            defused = match.result().round_history[-1]
+            self.assertTrue(defused["bomb_planted"])
+            self.assertEqual(defused["attacking_team"], "alpha")
+            self.assertEqual(defused["winner"], "beta")
             match._start_round(2)
             self.assertEqual((match.bomb.state, match.bomb.timer), ("planted", 0.05))
             with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
@@ -320,6 +326,10 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertEqual(len(history), 2)
                 self.assertTrue(all(round_["reason"] == "bomb_exploded" for round_ in history))
                 self.assertFalse(entry["result"]["forfeits"])
+            for name in ("alpha", "beta"):
+                self.assertEqual(report["summary"][name]["planted_rounds"], 2)
+                self.assertEqual(report["summary"][name]["planted_round_wins"], 2)
+                self.assertEqual(report["summary"][name]["plant_conversion"], 1.0)
             for mode, policy in (("vip", "all"), ("bomb", "random")):
                 with self.subTest(mode=mode, policy=policy), self.assertRaisesRegex(ValueError, "бомба"):
                     run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 4, 1,

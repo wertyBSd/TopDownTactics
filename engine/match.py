@@ -246,6 +246,9 @@ class Match:
                 "score": list(r.score),
                 "duration": round(r.duration, 1),
                 "active_sites": list(r.active_sites),
+                "attacking_team": (self.teams[r.attacking_team].name
+                                   if r.attacking_team is not None else None),
+                "bomb_planted": r.bomb_planted,
             }
             for r in self.round_results
         ]
@@ -449,6 +452,8 @@ class Match:
             score=(self.teams[0].score, self.teams[1].score),
             duration=self.round_state.duration,
             active_sites=tuple(site.name for site in self.active_sites),
+            attacking_team=next(team.index for team in self.teams if team.side == config.ATTACK),
+            bomb_planted=self.mode == "bomb" and self.bomb.state in ("planted", "defused", "exploded"),
         )
         self.round_state.result = result
         self.round_results.append(result)

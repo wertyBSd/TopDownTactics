@@ -33,6 +33,8 @@ class RoundResult:
     score: Tuple[int, int]
     duration: float
     active_sites: Tuple[str, ...] = ()
+    attacking_team: Optional[int] = None
+    bomb_planted: bool = False
 
     @property
     def reason_label(self) -> str:
