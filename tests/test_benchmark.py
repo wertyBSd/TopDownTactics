@@ -69,6 +69,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(report["summary"]["alpha"]["wins"], 2)
         self.assertEqual(report["summary"]["alpha"]["win_rate"], 0.5)
         self.assertEqual(report["summary"]["alpha"]["win_rate_ci95"], [0.5, 0.5])
+        self.assertEqual(report["clean_seed_pairs"], 2)
+        self.assertEqual(report["summary"]["alpha"]["clean_win_rate_ci95"], [0.5, 0.5])
         self.assertEqual(report["summary"]["alpha"]["round_diff_median"], 0)
         self.assertEqual(report["summary"]["alpha"]["spending"], 2 * 650)
         with patch("engine.benchmark.Match", FakeMatch):
@@ -80,6 +82,39 @@ class BenchmarkTests(unittest.TestCase):
             run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 1, 0)
         with self.assertRaises(ValueError):
             run_benchmark(make_spec("alpha"), make_spec("alpha"), 3, 1, 1)
+
+    def test_clean_statistics_exclude_both_sides_of_failed_seed(self):
+        class FakeMatch:
+            def __init__(self, first, second, team_size, seed, honest_info):
+                self.first, self.second, self.seed = first, second, seed
+                self.teams = [
+                    SimpleNamespace(name=team.name, players=[],
+                                    bundle=SimpleNamespace(errors=[], constructor_timeouts=0))
+                    for team in (first, second)
+                ]
+                self.buy_log = []
+
+            def run_to_end(self):
+                failed = self.seed == 2 and self.first.name == "alpha"
+                result = {"teams": [self.first.name, self.second.name],
+                          "score": [0, 0], "winner": "beta" if failed else "alpha",
+                          "draw": False, "forfeits": {"alpha": ["error"]} if failed else {}}
+                return SimpleNamespace(to_dict=lambda: result)
+
+            def close(self):
+                pass
+
+        with patch("engine.benchmark.Match", FakeMatch):
+            report = run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 1, 2)
+            failed_only = run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 2, 1)
+        alpha = report["summary"]["alpha"]
+        self.assertEqual(alpha["win_rate"], 0.75)
+        self.assertEqual(report["clean_seed_pairs"], 1)
+        self.assertEqual(alpha["clean_matches"], 2)
+        self.assertEqual(alpha["clean_win_rate"], 1.0)
+        self.assertIsNone(alpha["clean_win_rate_ci95"])
+        self.assertEqual(failed_only["clean_seed_pairs"], 0)
+        self.assertIsNone(failed_only["summary"]["alpha"]["clean_win_rate"])
 
     def test_cli_passes_benchmark_arguments(self):
         specs = [make_spec("alpha"), make_spec("beta")]

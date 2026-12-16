@@ -68,6 +68,13 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                 match.close()
 
     summary: Dict[str, dict] = {}
+    clean_pairs = []
+    for index in range(0, len(matches), 2):
+        pair = matches[index:index + 2]
+        if all(not entry["result"].get("forfeits") and
+               not any(entry["errors"].values()) and
+               not any(entry["timeouts"].values()) for entry in pair):
+            clean_pairs.append(pair)
     for team in (team_a, team_b):
         diffs = []
         wins_by_seed = []
@@ -88,6 +95,11 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             errors += entry["errors"][team.name]
             timeouts += entry["timeouts"][team.name]
             spending += entry["spending"][team.name]
+        clean_wins_by_seed = [
+            sum(entry["result"]["winner"] == team.name for entry in pair)
+            for pair in clean_pairs
+        ]
+        clean_matches = 2 * len(clean_pairs)
         summary[team.name] = {
             "matches": len(matches), "wins": wins, "losses": losses, "draws": draws,
             "forfeits": forfeits,
@@ -96,6 +108,10 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             "round_diff_median": statistics.median(diffs),
             "round_diff_min": min(diffs), "round_diff_max": max(diffs),
             "errors": errors, "timeouts": timeouts, "spending": spending,
+            "clean_matches": clean_matches,
+            "clean_win_rate": (sum(clean_wins_by_seed) / clean_matches
+                               if clean_matches else None),
+            "clean_win_rate_ci95": _paired_win_interval(clean_wins_by_seed),
         }
     return {
         "format_version": 1,
@@ -103,5 +119,6 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         "scenario_sha256": scenario.digest if scenario else None,
         "seed_start": seed, "seed_count": seed_count, "team_size": team_size,
         "honest_info": honest_info,
+        "clean_seed_pairs": len(clean_pairs),
         "summary": summary, "matches": matches,
     }
