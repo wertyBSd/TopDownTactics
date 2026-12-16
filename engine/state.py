@@ -176,6 +176,9 @@ class StateBuilder:
             "honest_info": match.honest_info, "headshots": True,
             "grenade_limit": config.GRENADE_LIMIT,
             "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,
+            "defuse_time": config.DEFUSE_TIME,
+            "defuse_kit_mult": config.DEFUSE_KIT_MULT,
+            "armor_absorb": config.ARMOR_ABSORB,
         }
         my_team = match.teams[player.team_index]
         enemy_team = match.teams[1 - player.team_index]

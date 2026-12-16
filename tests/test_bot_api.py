@@ -273,6 +273,22 @@ class EconomyHelpersTests(unittest.TestCase):
         self.state["rules"] = {"grenade_limit": 4}
         self.assertEqual(api.plan_purchase(self.state, ["he", "smoke"]), ["he"])
 
+    def test_expected_ttk_accounts_for_misses_and_instant_first_shot(self):
+        self.assertAlmostEqual(api.expected_ttk(25, 600, 100, 1.0), 0.3)
+        self.assertAlmostEqual(api.expected_ttk(25, 600, 100, 0.5), 0.7)
+        self.assertTrue(math.isinf(api.expected_ttk(25, 600, 100, 0.0)))
+        self.assertTrue(math.isinf(api.expected_ttk(1e-308, 600, 1e308, 1.0)))
+        self.assertEqual(api.expected_ttk(25, 600, 0, 0), 0)
+        with self.assertRaises(ValueError):
+            api.expected_ttk(25, 600, 100, 1.1)
+
+    def test_armor_effective_hp_accounts_for_finite_armor_and_penetration(self):
+        self.assertAlmostEqual(api.armor_effective_hp(100, 100), 200)
+        self.assertAlmostEqual(api.armor_effective_hp(100, 25), 125)
+        self.assertAlmostEqual(api.armor_effective_hp(100, 100, 1.0), 100)
+        with self.assertRaises(ValueError):
+            api.armor_effective_hp(100, -1)
+
     def test_ammo_helpers(self):
         self.assertAlmostEqual(api.ammo_ratio(self.state), 0.5)
         self.assertFalse(api.needs_reload(self.state))

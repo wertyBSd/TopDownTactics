@@ -1,13 +1,28 @@
 import unittest
 from unittest.mock import patch
 
-from engine import combat, config, economy
+from engine import bot_api, combat, config, economy
 from engine.entities import Player
 from engine.weapons import WEAPONS
 from tests.helpers import make_match, player, put
 
 
 class PurchaseTests(unittest.TestCase):
+    def test_defuse_time_helper_uses_kit_and_known_progress(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        defender = player(match, 1)
+        match.bomb.state = "planted"
+        match.bomb.defuse_progress = 1.0
+        state = match.state_builder.build(defender)
+        self.assertAlmostEqual(bot_api.defuse_time_left(state), 4.0)
+        defender.has_defuse_kit = True
+        self.assertAlmostEqual(bot_api.defuse_time_left(match.state_builder.build(defender)), 2.0)
+        self.assertIsNone(bot_api.defuse_time_left(match.state_builder.build(attacker)))
+        match.bomb.state = "defused"
+        self.assertIsNone(bot_api.defuse_time_left(match.state_builder.build(defender)))
+
     def test_grenade_limit_prevents_purchase_without_spending(self):
         match = make_match()
         self.addCleanup(match.close)

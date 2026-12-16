@@ -576,6 +576,45 @@ class Navigator:
 # ---------------------------------------------------------------------------
 # Экономика и покупки
 # ---------------------------------------------------------------------------
+def expected_ttk(damage: float, rpm: float, hp: float = 100.0,
+                 hit_probability: float = 1.0) -> float:
+    """Среднее время до нужного числа попаданий, без учёта перезарядки."""
+    values = (damage, rpm, hp, hit_probability)
+    if (not all(math.isfinite(value) for value in values) or damage < 0 or rpm <= 0
+            or hp < 0 or not 0 <= hit_probability <= 1):
+        raise ValueError("некорректные параметры оценки времени убийства")
+    if hp == 0:
+        return 0.0
+    if damage == 0 or hit_probability == 0:
+        return math.inf
+    hits_needed = hp / damage
+    if math.isinf(hits_needed):
+        return math.inf
+    hits = math.ceil(hits_needed)
+    return (hits / hit_probability - 1.0) * 60.0 / rpm
+
+
+def armor_effective_hp(hp: float, armor: float, armor_pen: float = 0.0,
+                       armor_absorb: float = 0.5) -> float:
+    """Приближённый суммарный урон до смерти без округления отдельных попаданий."""
+    values = (hp, armor, armor_pen, armor_absorb)
+    if (not all(math.isfinite(value) for value in values) or hp < 0 or armor < 0
+            or not 0 <= armor_pen <= 1 or not 0 <= armor_absorb < 1):
+        raise ValueError("некорректные параметры брони")
+    fraction = armor_absorb * (1.0 - armor_pen)
+    return hp + min(armor, hp * fraction / (1.0 - fraction))
+
+
+def defuse_time_left(state: dict) -> Optional[float]:
+    """Время до разминирования для защитника при известном прогрессе."""
+    if state["me"]["side"] != "defense" or state["bomb"]["state"] != "planted":
+        return None
+    rules = state["rules"]
+    remaining = max(0.0, rules["defuse_time"] - state["bomb"]["defuse_progress"])
+    rate = rules["defuse_kit_mult"] if state["me"]["has_defuse_kit"] else 1.0
+    return remaining / rate
+
+
 def can_afford(state: dict, item: str) -> bool:
     price = state.get("shop", {}).get(item, 999999)
     return state["me"]["money"] >= price
