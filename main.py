@@ -21,7 +21,7 @@ from engine.benchmark import run_benchmark
 from engine.loader import TeamSpec, discover_bots
 from engine.match import Match, MatchResult
 from engine.round import REASON_LABELS
-from engine.scenarios import load_scenarios
+from engine.scenarios import benchmark_scenarios, load_scenarios
 from engine.tournament import Tournament
 
 
@@ -166,9 +166,10 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
         print("Нужны разные команды и положительное количество seed.", file=sys.stderr)
         return 2
     seed = args.seed if args.seed is not None else 1
-    if args.bench_scenarios:
+    if args.bench_scenarios or args.bench_suite:
         try:
-            scenarios = load_scenarios(Path(args.bench_scenarios))
+            scenarios = (benchmark_scenarios() if args.bench_suite else
+                         load_scenarios(Path(args.bench_scenarios)))
             for scenario in scenarios:
                 game_map = scenario.create_map(args.size)
                 if scenario.planted_bomb is not None and (
@@ -243,8 +244,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="сравнить команды на нескольких seed с обеих сторон")
     parser.add_argument("--bench-seeds", type=int, default=20, metavar="N",
                         help="количество seed для бенчмарка (по умолчанию 20)")
-    parser.add_argument("--bench-scenarios", metavar="PATH",
-                        help="внешний JSON-набор карт для бенчмарка")
+    scenarios = parser.add_mutually_exclusive_group()
+    scenarios.add_argument("--bench-scenarios", metavar="PATH",
+                           help="внешний JSON-набор карт для бенчмарка")
+    scenarios.add_argument("--bench-suite", action="store_true",
+                           help="запустить встроенный набор ситуаций")
     parser.add_argument("--teams", metavar="A,B,C",
                         help="состав турнира через запятую (по умолчанию все боты)")
     parser.add_argument("--size", type=int, default=config.DEFAULT_TEAM_SIZE,
@@ -265,8 +269,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.bench and (args.list_bots or args.match or args.tournament):
         print("--bench нельзя совмещать с другими режимами.", file=sys.stderr)
         return 2
-    if args.bench_scenarios and not args.bench:
-        print("--bench-scenarios требует --bench.", file=sys.stderr)
+    if (args.bench_scenarios or args.bench_suite) and not args.bench:
+        print("--bench-scenarios и --bench-suite требуют --bench.", file=sys.stderr)
         return 2
     if args.site_policy == "random" and args.mode != "bomb":
         print("--site-policy random доступен только в режиме бомбы.", file=sys.stderr)

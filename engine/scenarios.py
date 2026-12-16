@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config
-from .map import COLS, ROWS, TILE, Cover, Door, GameMap, Site
+from .map import COLS, ROWS, TILE, Cover, Door, GameMap, Site, default_covers, default_doors
 from .weapons import WEAPONS
 
 
@@ -233,3 +233,39 @@ def load_scenarios(path: Path) -> list[Scenario]:
     if len({scenario.name for scenario in scenarios}) != len(scenarios):
         raise ValueError("имена сценариев должны быть уникальными")
     return scenarios
+
+
+def benchmark_scenarios() -> list[Scenario]:
+    """Встроенные воспроизводимые ситуации на стандартной карте."""
+    game_map = GameMap(doors=default_doors(), covers=default_covers())
+    base = {
+        "tiles": game_map.tiles,
+        "attack_spawns": [list(pos) for pos in game_map.attack_spawns],
+        "defense_spawns": [list(pos) for pos in game_map.defense_spawns],
+        "sites": [{"name": site.name, "pos": list(site.pos), "radius": site.radius}
+                  for site in game_map.sites],
+        "doors": [{"id": door.id, "cell": [door.c, door.r],
+                   "state": door.state, "kind": door.kind} for door in game_map.doors],
+        "covers": [{"id": cover.id, "cell": [cover.c, cover.r],
+                    "material": cover.material} for cover in game_map.covers],
+    }
+    pistol = {"weapon": "glock", "ammo": 20, "reserve": 60, "armor": 0,
+              "helmet": False, "money": 0, "defuse_kit": False}
+    attack_near = [[240, 112], [272, 80], [304, 112]]
+    defense_near = [[176, 240], [208, 272], [144, 272]]
+    post_plant = {"site": "A", "pos": list(game_map.sites[0].pos),
+                  "timer": min(20.0, config.BOMB_TIMER)}
+    variants = [
+        {"name": "duel", "team_sizes": {"attack": 1, "defense": 1},
+         "attack_spawns": attack_near, "defense_spawns": defense_near},
+        {"name": "eco", "loadouts": {"attack": pistol, "defense": dict(pistol)}},
+        {"name": "post_plant", "team_sizes": {"attack": 3, "defense": 3},
+         "planted_bomb": post_plant,
+         "attack_spawns": attack_near, "defense_spawns": defense_near},
+        {"name": "retake", "team_sizes": {"attack": 2, "defense": 3},
+         "planted_bomb": post_plant,
+         "attack_spawns": attack_near, "defense_spawns": defense_near},
+        {"name": "1v2", "team_sizes": {"attack": 1, "defense": 2}},
+        {"name": "3v5", "team_sizes": {"attack": 3, "defense": 5}},
+    ]
+    return [_parse_scenario({**base, **variant}) for variant in variants]

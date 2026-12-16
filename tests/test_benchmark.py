@@ -12,7 +12,7 @@ from engine import config
 from engine.map import GameMap
 from engine.match import Match
 from engine import round as round_rules
-from engine.scenarios import load_scenarios
+from engine.scenarios import benchmark_scenarios, load_scenarios
 from tests.helpers import IdleBot, make_spec
 import main
 
@@ -182,6 +182,43 @@ class BenchmarkTests(unittest.TestCase):
             paths = sorted(Path(directory).glob("*.json"))
             self.assertEqual(len(paths), 2)
             self.assertEqual(json.loads(paths[0].read_text(encoding="utf-8")), report)
+
+    def test_builtin_scenario_suite_runs_and_records_individual_results(self):
+        specs = [make_spec("alpha"), make_spec("beta")]
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(main, "discover_bots", return_value=specs), \
+                 patch.object(config, "REPORTS_DIR", Path(directory)), \
+                 patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01, BOMB_TIMER=0.1,
+                                ROUND_END_TIME=0.01, WINS_TO_WIN=1), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                first = benchmark_scenarios()
+                second = benchmark_scenarios()
+                self.assertEqual([scenario.digest for scenario in first],
+                                 [scenario.digest for scenario in second])
+                self.assertEqual(main.main(["--bench", "alpha", "beta", "--bench-suite",
+                                            "--bench-seeds", "1"]), 0)
+            path = next(Path(directory).glob("bench_*.json"))
+            report = json.loads(path.read_text(encoding="utf-8"))
+            scenarios = report["scenarios"]
+            self.assertEqual([item["scenario"] for item in scenarios],
+                             ["duel", "eco", "post_plant", "retake", "1v2", "3v5"])
+            self.assertTrue(all(len(item["matches"]) == 2 for item in scenarios))
+            self.assertTrue(all(not match["result"]["forfeits"]
+                                for item in scenarios for match in item["matches"]))
+            self.assertEqual(scenarios[3]["initial_side_sizes"], {"attack": 2, "defense": 3})
+            self.assertTrue(all(match["result"]["round_history"][0]["bomb_planted"]
+                                for match in scenarios[3]["matches"]))
+            self.assertEqual(scenarios[1]["summary"]["alpha"]["spending"], 0)
+
+    def test_builtin_suite_rejects_incompatible_cli_modes(self):
+        with patch.object(main, "discover_bots", return_value=[
+                make_spec("alpha"), make_spec("beta")]), \
+             contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main.main(["--bench-suite"]), 2)
+            self.assertEqual(main.main(["--bench", "alpha", "beta", "--bench-suite",
+                                        "--site-policy", "random"]), 2)
+            self.assertEqual(main.main(["--bench", "alpha", "beta", "--bench-suite",
+                                        "--mode", "hostage"]), 2)
 
     def test_match_is_closed_if_simulation_fails(self):
         with patch("engine.benchmark.Match") as match:
