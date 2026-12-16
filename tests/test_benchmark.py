@@ -142,6 +142,23 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[1].seed, 4)
         self.assertTrue(run.call_args.args[1].legacy_info)
 
+    def test_random_site_policy_flows_through_cli_and_real_benchmark(self):
+        specs = [make_spec("alpha"), make_spec("beta")]
+        with patch.object(main, "discover_bots", return_value=specs), \
+             patch.object(main, "run_headless_benchmark", return_value=0) as run:
+            self.assertEqual(main.main(["--bench", "alpha", "beta",
+                                        "--site-policy", "random"]), 0)
+        self.assertEqual(run.call_args.args[1].site_policy, "random")
+        with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
+                            ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+            report = run_benchmark(*specs, team_size=1, seed=5, seed_count=1,
+                                   site_policy="random")
+        self.assertEqual(report["site_policy"], "random")
+        first, second = [entry["result"] for entry in report["matches"]]
+        self.assertEqual(first["round_history"][0]["active_sites"],
+                         second["round_history"][0]["active_sites"])
+        self.assertEqual(len(first["round_history"][0]["active_sites"]), 1)
+
     def test_cli_writes_new_reports_without_overwriting(self):
         specs = [make_spec("alpha"), make_spec("beta")]
         report = {"summary": {"alpha": {"wins": 1}}}
@@ -258,6 +275,22 @@ class BenchmarkTests(unittest.TestCase):
                     self.load_set(directory, [raw])
             raw["covers"] = [{"id": "same", "cell": [21, 2], "material": "wood"}]
             raw["doors"] = [{"id": "same", "cell": [31, 14]}]
+            with self.assertRaises(ValueError):
+                self.load_set(directory, [raw])
+
+    def test_external_scenario_supports_additional_sites_and_radio(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            raw["sites"].append({"name": "C", "pos": [752, 400], "radius": 40})
+            scenario = self.load_set(directory, [raw])[0]
+            self.assertEqual([site.name for site in scenario.sites], ["A", "B", "C"])
+            from engine.match import Match
+            match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                          seed=5, game_map=scenario.create_map(1))
+            self.addCleanup(match.close)
+            self.assertTrue(match.add_radio(match.teams[0].players[0],
+                                            {"type": "contact", "site": "C"}))
+            raw["sites"].append({"name": "C", "pos": [752, 400], "radius": 40})
             with self.assertRaises(ValueError):
                 self.load_set(directory, [raw])
 

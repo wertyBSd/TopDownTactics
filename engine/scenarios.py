@@ -92,19 +92,21 @@ def _parse_scenario(raw: Any) -> Scenario:
             raise ValueError(f"{name}: {key} должен быть непустым списком")
         spawns.append(tuple(_point(point, f"{name}: {key}") for point in points))
     raw_sites = raw.get("sites")
-    if not isinstance(raw_sites, list) or len(raw_sites) != 2:
-        raise ValueError(f"{name}: нужны две точки A и B")
+    if not isinstance(raw_sites, list) or len(raw_sites) < 2:
+        raise ValueError(f"{name}: нужны как минимум точки A и B")
     sites = []
     for item in raw_sites:
-        if not isinstance(item, dict) or item.get("name") not in ("A", "B"):
+        if (not isinstance(item, dict) or not isinstance(item.get("name"), str) or
+                len(item["name"]) != 1 or item["name"] not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"):
             raise ValueError(f"{name}: некорректная точка")
         x, y = _point(item.get("pos"), f"{name}: точка {item['name']}")
         radius = _number(item.get("radius"), f"{name}: радиус точки {item['name']}")
         if radius <= 0:
             raise ValueError(f"{name}: радиус точки должен быть положительным")
         sites.append(Site(item["name"], x, y, radius))
-    if {site.name for site in sites} != {"A", "B"}:
-        raise ValueError(f"{name}: нужны разные точки A и B")
+    names = {site.name for site in sites}
+    if not {"A", "B"}.issubset(names) or len(names) != len(sites):
+        raise ValueError(f"{name}: нужны уникальные точки, включая A и B")
     raw_doors = raw.get("doors", [])
     if not isinstance(raw_doors, list):
         raise ValueError(f"{name}: doors должен быть списком")

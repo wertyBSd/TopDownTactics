@@ -32,6 +32,7 @@ class RoundResult:
     reason: str
     score: Tuple[int, int]
     duration: float
+    active_sites: Tuple[str, ...] = ()
 
     @property
     def reason_label(self) -> str:
@@ -106,7 +107,9 @@ def update_plant(match, player: Player, want: bool, dt: float) -> None:
         player.plant_progress = 0.0
         player.is_planting = False
         return
-    site = match.map.site_at(player.pos)
+    from .geometry import v_dist
+    site = next((item for item in match.active_sites
+                 if v_dist(player.pos, item.pos) <= item.radius), None)
     if site is None:
         player.plant_progress = 0.0
         player.is_planting = False

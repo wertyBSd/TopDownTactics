@@ -65,6 +65,7 @@ class MatchResult:
     round_history: List[dict] = field(default_factory=list)
     forfeits: Dict[str, List[str]] = field(default_factory=dict)
     mode: str = "bomb"
+    site_policy: str = "all"
 
     def to_dict(self) -> dict:
         return {
@@ -77,6 +78,7 @@ class MatchResult:
             "round_history": self.round_history,
             "forfeits": self.forfeits,
             "mode": self.mode,
+            "site_policy": self.site_policy,
         }
 
 
@@ -91,14 +93,22 @@ class Match:
         honest_info: bool = True,
         game_map: Optional[GameMap] = None,
         mode: str = "bomb",
+        site_policy: str = "all",
     ):
         if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
+        if site_policy not in ("all", "random"):
+            raise ValueError(f"Неизвестный выбор точек: {site_policy}")
+        if site_policy == "random" and mode != "bomb":
+            raise ValueError("Случайная точка доступна только в режиме бомбы")
         self.mode = mode
+        self.site_policy = site_policy
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
                     GameMap(doors=default_doors(), covers=default_covers()))
+        if not self.map.sites:
+            raise ValueError("На карте нет игровых точек")
         if mode in ("hostage", "vip") and (not self.map.sites or
                 not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS)):
             raise ValueError("Точка заложника или эвакуации VIP недоступна")
@@ -121,6 +131,7 @@ class Match:
         self.bomb = Bomb()
         self.hostage: Optional[Hostage] = None
         self.vip_id: Optional[int] = None
+        self.active_sites = list(self.map.sites)
         self.dropped_weapons: List[DroppedWeapon] = []
         self.weapon_seq = 0
         self.smokes: List[Smoke] = []
@@ -214,6 +225,7 @@ class Match:
                 "reason": r.reason,
                 "score": list(r.score),
                 "duration": round(r.duration, 1),
+                "active_sites": list(r.active_sites),
             }
             for r in self.round_results
         ]
@@ -227,6 +239,7 @@ class Match:
             round_history=history,
             forfeits={name: list(reasons) for name, reasons in self.forfeits.items()},
             mode=self.mode,
+            site_policy=self.site_policy,
         )
 
     def _finish_bot_failures(self) -> bool:
@@ -271,6 +284,8 @@ class Match:
         self.round_no = number
         self.map.reset_doors()
         self.state_builder.reset_door_knowledge()
+        self.active_sites = ([self.rng.choice(self.map.sites)] if self.site_policy == "random"
+                             else list(self.map.sites))
         round_rules.reset_round_timers(self.round_state, number)
         if number == config.SIDE_SWAP_AFTER + 1 and not self.sides_swapped:
             self.sides_swapped = True
@@ -407,6 +422,7 @@ class Match:
             reason=reason,
             score=(self.teams[0].score, self.teams[1].score),
             duration=self.round_state.duration,
+            active_sites=tuple(site.name for site in self.active_sites),
         )
         self.round_state.result = result
         self.round_results.append(result)
@@ -860,7 +876,8 @@ class Match:
         data: Dict[str, object] = {"type": kind}
         if "site" in payload:
             site = payload["site"]
-            if not isinstance(site, str) or site.strip().upper() not in ("A", "B"):
+            if (not isinstance(site, str) or
+                    self.map.site_by_name(site.strip().upper()) is None):
                 return False
             data["site"] = site.strip().upper()
         if "count" in payload:

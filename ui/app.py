@@ -39,7 +39,8 @@ from ui.renderer import (
 
 
 class App:
-    def __init__(self, honest_info: bool = True, mode: str = "bomb") -> None:
+    def __init__(self, honest_info: bool = True, mode: str = "bomb",
+                 site_policy: str = "all") -> None:
         pygame.init()
         pygame.display.set_caption("Top-Down Tactics — Верона: боты против ботов")
         self.canvas = pygame.Surface((SCREEN_W, SCREEN_H))
@@ -50,6 +51,7 @@ class App:
         self.renderer = Renderer()
         self.honest_info = bool(honest_info)
         self.mode = mode
+        self.site_policy = site_policy
         self.running = True
         self.fullscreen = False
         self.window_size = (SCREEN_W, SCREEN_H)
@@ -207,7 +209,7 @@ class App:
                   (SCREEN_W // 2, 192), TEXT_FAINT, align="center")
         info_mode = "новая (частичная)" if self.honest_info else "прежняя"
         draw_text(self.screen, self.renderer.fonts.tiny,
-                  f"Модель информации: {info_mode} · Режим: {self.mode}",
+                  f"Модель информации: {info_mode} · Режим: {self.mode} · Точки: {self.site_policy}",
                   (SCREEN_W // 2, 220), TEXT_DIM, align="center")
 
         x, w, h = 190, 460, 66
@@ -452,7 +454,8 @@ class App:
             self.match.close()
         self.match = Match(team_a, team_b, team_size=self.team_size,
                            seed=seed if seed is not None else random.randrange(1, 10 ** 9),
-                           honest_info=self.honest_info, mode=self.mode)
+                           honest_info=self.honest_info, mode=self.mode,
+                           site_policy=self.site_policy)
         self.tournament = None
         self.screen_name = "match"
         self.speed = 1
@@ -473,7 +476,8 @@ class App:
         self.tournament_specs = list(self.tournament_selection)
         self.tournament = Tournament(self.tournament_specs,
                                      team_size=self.team_size,
-                                     honest_info=self.honest_info, mode=self.mode)
+                                     honest_info=self.honest_info, mode=self.mode,
+                                     site_policy=self.site_policy)
         self.screen_name = "tournament"
         self.speed = 1
         self.paused = False
@@ -783,5 +787,5 @@ class App:
             pygame.quit()
 
 
-def run_gui(honest_info: bool = True, mode: str = "bomb") -> None:
-    App(honest_info=honest_info, mode=mode).run()
+def run_gui(honest_info: bool = True, mode: str = "bomb", site_policy: str = "all") -> None:
+    App(honest_info=honest_info, mode=mode, site_policy=site_policy).run()

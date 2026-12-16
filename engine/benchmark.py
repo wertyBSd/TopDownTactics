@@ -27,7 +27,8 @@ def _paired_win_interval(wins_by_seed: List[int]) -> Optional[list[float]]:
 
 def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                   seed: int, seed_count: int, honest_info: bool = True,
-                  scenario: Optional[Scenario] = None, mode: str = "bomb") -> dict:
+                  scenario: Optional[Scenario] = None, mode: str = "bomb",
+                  site_policy: str = "all") -> dict:
     """Запускает каждый seed дважды с перестановкой команд."""
     if seed_count < 1:
         raise ValueError("количество seed должно быть положительным")
@@ -35,12 +36,19 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         raise ValueError("для бенчмарка нужны разные команды")
     if mode not in config.MATCH_MODES:
         raise ValueError(f"Неизвестный режим: {mode}")
+    if site_policy not in ("all", "random"):
+        raise ValueError(f"Неизвестный выбор точек: {site_policy}")
+    if site_policy == "random" and mode != "bomb":
+        raise ValueError("Случайная точка доступна только в режиме бомбы")
 
     matches: List[dict] = []
     for current_seed in range(seed, seed + seed_count):
         for first, second in ((team_a, team_b), (team_b, team_a)):
             map_args = {"game_map": scenario.create_map(team_size)} if scenario else {}
-            if mode == "bomb":
+            if site_policy == "random":
+                match = Match(first, second, team_size=team_size, seed=current_seed,
+                              honest_info=honest_info, site_policy=site_policy, **map_args)
+            elif mode == "bomb":
                 match = Match(first, second, team_size=team_size, seed=current_seed,
                               honest_info=honest_info, **map_args)
             else:
@@ -155,6 +163,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         "seed_start": seed, "seed_count": seed_count, "team_size": team_size,
         "honest_info": honest_info,
         "mode": mode,
+        "site_policy": site_policy,
         "clean_seed_pairs": len(clean_pairs),
         "summary": summary, "matches": matches,
     }

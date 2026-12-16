@@ -55,6 +55,7 @@ def _match_report(result: MatchResult) -> str:
         f"Дата: {time.strftime('%d.%m.%Y %H:%M')}",
         f"Seed: {result.seed}",
         f"Режим: {result.mode}",
+        f"Точки: {result.site_policy}",
         f"Счёт: {result.team_names[0]} {result.score[0]} : {result.score[1]} "
         f"{result.team_names[1]}",
         f"Раундов: {result.rounds}",
@@ -73,6 +74,10 @@ def _match_report(result: MatchResult) -> str:
         reason = REASON_LABELS.get(entry["reason"], entry["reason"])
         lines.append(f"{entry['round']:>2} {winner:<22} {reason:<24} "
                      f"{entry['score'][0]}:{entry['score'][1]}")
+    if result.site_policy == "random":
+        lines += ["", "АКТИВНЫЕ ТОЧКИ"]
+        lines.extend(f"{entry['round']}: {', '.join(entry.get('active_sites', []))}"
+                     for entry in result.round_history)
     return "\n".join(lines) + "\n"
 
 
@@ -100,7 +105,7 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
 
     started = time.perf_counter()
     match = Match(team_a, team_b, team_size=args.size, seed=args.seed,
-                  honest_info=not args.legacy_info, mode=args.mode)
+                  honest_info=not args.legacy_info, mode=args.mode, site_policy=args.site_policy)
     result = match.run_to_end()
     elapsed = time.perf_counter() - started
     match.close()
@@ -138,7 +143,8 @@ def run_headless_tournament(specs: Sequence[TeamSpec], args: argparse.Namespace)
           f"по {args.size} бота в команде.")
     started = time.perf_counter()
     tournament = Tournament(teams, team_size=args.size, seed=args.seed,
-                            honest_info=not args.legacy_info, mode=args.mode)
+                            honest_info=not args.legacy_info, mode=args.mode,
+                            site_policy=args.site_policy)
     tournament.run_instant()
     elapsed = time.perf_counter() - started
     path = tournament.save_protocol()
@@ -172,6 +178,8 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
             print(f"Ошибка набора сценариев: {exc}", file=sys.stderr)
             return 2
         mode_args = {"mode": args.mode} if args.mode != "bomb" else {}
+        if args.site_policy != "all":
+            mode_args["site_policy"] = args.site_policy
         results = [run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
                                  honest_info=not args.legacy_info, scenario=scenario, **mode_args)
                    for scenario in scenarios]
@@ -179,6 +187,8 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
         summary = {item["scenario"]: item["summary"] for item in results}
     else:
         mode_args = {"mode": args.mode} if args.mode != "bomb" else {}
+        if args.site_policy != "all":
+            mode_args["site_policy"] = args.site_policy
         result = run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
                                honest_info=not args.legacy_info, **mode_args)
         summary = result["summary"]
@@ -198,17 +208,19 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
     return 0
 
 
-def run_gui(honest_info: bool = True, mode: str = "bomb") -> int:
+def run_gui(honest_info: bool = True, mode: str = "bomb", site_policy: str = "all") -> int:
     try:
         from ui.app import run_gui as launch
     except ImportError as exc:  # pygame отсутствует
         print("Не удалось запустить интерфейс:", exc, file=sys.stderr)
         print("Установите pygame:  pip install pygame-ce", file=sys.stderr)
         return 2
-    if mode == "bomb":
+    if mode == "bomb" and site_policy == "all":
         launch(honest_info=honest_info)
-    else:
+    elif site_policy == "all":
         launch(honest_info=honest_info, mode=mode)
+    else:
+        launch(honest_info=honest_info, mode=mode, site_policy=site_policy)
     return 0
 
 
@@ -240,6 +252,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="использовать прежнюю модель информации")
     parser.add_argument("--mode", choices=config.MATCH_MODES, default="bomb",
                         help="режим игры: бомба, спасение заложника или сопровождение VIP")
+    parser.add_argument("--site-policy", choices=("all", "random"), default="all",
+                        help="все точки или одна случайная в каждом раунде режима бомбы")
     return parser
 
 
@@ -250,6 +264,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     if args.bench_scenarios and not args.bench:
         print("--bench-scenarios требует --bench.", file=sys.stderr)
+        return 2
+    if args.site_policy == "random" and args.mode != "bomb":
+        print("--site-policy random доступен только в режиме бомбы.", file=sys.stderr)
         return 2
     specs = discover_bots()
 
@@ -262,9 +279,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_headless_tournament(specs, args)
     if args.bench:
         return run_headless_benchmark(specs, args)
-    if args.mode == "bomb":
+    if args.mode == "bomb" and args.site_policy == "all":
         return run_gui(honest_info=not args.legacy_info)
-    return run_gui(honest_info=not args.legacy_info, mode=args.mode)
+    if args.site_policy == "all":
+        return run_gui(honest_info=not args.legacy_info, mode=args.mode)
+    return run_gui(honest_info=not args.legacy_info, mode=args.mode,
+                   site_policy=args.site_policy)
 
 
 if __name__ == "__main__":

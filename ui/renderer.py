@@ -326,6 +326,15 @@ class Renderer:
                 pygame.draw.rect(surface, color, rect)
                 pygame.draw.rect(surface, (80, 72, 58), rect, 2)
 
+    def _draw_active_sites(self, surface: pygame.Surface, match) -> None:
+        if match.site_policy != "random":
+            return
+        active = {site.name for site in match.active_sites}
+        for site in match.map.sites:
+            color = GOOD if site.name in active else TEXT_DIM
+            pygame.draw.circle(surface, color, (int(site.x), int(site.y)),
+                               int(site.radius), 2)
+
     def _draw_hostage(self, surface: pygame.Surface, match) -> None:
         hostage = match.hostage
         if hostage is None:
@@ -860,6 +869,7 @@ class Renderer:
     ) -> None:
         surface.fill(BG)
         self._world.blit(self._ensure_map(match.map), (0, 0))
+        self._draw_active_sites(self._world, match)
         self._draw_doors(self._world, match)
 
         self._cone_layer.fill((0, 0, 0, 0))

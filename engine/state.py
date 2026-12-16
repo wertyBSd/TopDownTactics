@@ -263,6 +263,7 @@ class StateBuilder:
         state["api_version"] = 2 if match.honest_info else 1
         state["rules"] = {
             "honest_info": match.honest_info, "headshots": True, "mode": match.mode,
+            "site_policy": match.site_policy,
             "grenade_limit": config.GRENADE_LIMIT,
             "grenade_types": list(GRENADES),
             "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,
@@ -283,6 +284,9 @@ class StateBuilder:
             "defuse_kit_mult": config.DEFUSE_KIT_MULT,
             "armor_absorb": config.ARMOR_ABSORB,
         }
+        active_names = {site.name for site in match.active_sites}
+        state["sites"] = [{**site, "active": site["name"] in active_names}
+                          for site in self._static["sites"]]
         hostage = match.hostage
         if hostage is None:
             state["hostage"] = None

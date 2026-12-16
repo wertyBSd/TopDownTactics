@@ -46,6 +46,7 @@ class MapInputTests(unittest.TestCase):
     def test_match_and_tournament_receive_information_mode(self):
         self.app.honest_info = False
         self.app.mode = "hostage"
+        self.app.site_policy = "all"
         self.app.team_size = 3
         self.app.match = None
         self.app.tournament = None
@@ -109,6 +110,19 @@ class MapInputTests(unittest.TestCase):
         end = ray_end(match.map, 176, 210, -3.141592653589793 / 2, 2)
         self.assertAlmostEqual(end[0], 176)
         self.assertAlmostEqual(end[1], 208)
+
+    def test_random_site_render_shows_active_and_inactive_points(self):
+        from engine.match import Match
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                      seed=5, site_policy="random")
+        self.addCleanup(match.close)
+        surface = pygame.Surface((MAP_W, MAP_H))
+        Renderer.__new__(Renderer)._draw_active_sites(surface, match)
+        for site in match.map.sites:
+            colors = [surface.get_at((int(site.x) + int(site.radius) - offset,
+                                      int(site.y)))[:3] for offset in range(3)]
+            expected = (122, 204, 122) if site in match.active_sites else (148, 154, 168)
+            self.assertIn(expected, colors)
 
 
 if __name__ == "__main__":

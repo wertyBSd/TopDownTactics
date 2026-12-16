@@ -133,15 +133,21 @@ class Tournament:
         seed: Optional[int] = None,
         honest_info: bool = True,
         mode: str = "bomb",
+        site_policy: str = "all",
     ):
         if len(teams) < 2:
             raise ValueError("для турнира нужно минимум две команды")
         if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
+        if site_policy not in ("all", "random"):
+            raise ValueError(f"Неизвестный выбор точек: {site_policy}")
+        if site_policy == "random" and mode != "bomb":
+            raise ValueError("Случайная точка доступна только в режиме бомбы")
         self.teams: List[TeamSpec] = list(teams)
         self.team_size = int(team_size)
         self.honest_info = bool(honest_info)
         self.mode = mode
+        self.site_policy = site_policy
         self.seed = int(seed if seed is not None else int(time.time()) % 1_000_000)
         self.fixtures: List[Fixture] = make_round_robin(self.teams)
         self.index = 0
@@ -182,6 +188,7 @@ class Tournament:
             seed=self.seed + self.index * 7919,
             honest_info=self.honest_info,
             mode=self.mode,
+            site_policy=self.site_policy,
         )
         self.match_finished = False
         self.intermission = 0.0

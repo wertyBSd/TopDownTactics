@@ -1,11 +1,53 @@
 import unittest
 
+import main
 from engine import config, round as round_rules
 from engine.round import BUY, ENDED, LIVE
-from tests.helpers import make_match, player, put
+from engine.match import Match
+from tests.helpers import make_match, make_spec, player, put
 
 
 class PlantAndDefuseTests(unittest.TestCase):
+    def test_only_randomly_selected_site_accepts_plant(self):
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                      seed=5, site_policy="random")
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        active = match.active_sites[0]
+        inactive = next(site for site in match.map.sites if site != active)
+        self.assertEqual(match.state_builder.build(attacker)["rules"]["site_policy"], "random")
+        self.assertEqual({site["name"] for site in match.state_builder.build(attacker)["sites"]
+                          if site["active"]}, {active.name})
+        put(attacker, *inactive.pos)
+        round_rules.update_plant(match, attacker, True, config.PLANT_TIME)
+        self.assertEqual(match.bomb.state, "carried")
+        put(attacker, *active.pos)
+        round_rules.update_plant(match, attacker, True, config.PLANT_TIME)
+        self.assertEqual(match.bomb.state, "planted")
+        self.assertEqual(match.bomb.site, active.name)
+        self.assertEqual(match.result().to_dict()["site_policy"], "random")
+        match._finish_round(config.ATTACK, "bomb_exploded")
+        self.assertEqual(match.result().round_history[0]["active_sites"], [active.name])
+        self.assertIn(f"1: {active.name}", main._match_report(match.result()))
+
+    def test_random_site_schedule_is_seeded_and_varies(self):
+        schedules = []
+        for _ in range(2):
+            match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                          seed=17, site_policy="random")
+            self.addCleanup(match.close)
+            sequence = [match.active_sites[0].name]
+            for number in range(2, 8):
+                match._start_round(number)
+                sequence.append(match.active_sites[0].name)
+            schedules.append(sequence)
+        self.assertEqual(schedules[0], schedules[1])
+        self.assertEqual(set(schedules[0]), {"A", "B"})
+
+    def test_random_sites_are_not_allowed_in_non_bomb_modes(self):
+        with self.assertRaises(ValueError):
+            Match(make_spec("alpha"), make_spec("beta"), mode="vip", site_policy="random")
+
     def test_defuse_kit_halves_defuse_time(self):
         match, attacker, site = self._carrier_match()
         self.addCleanup(match.close)
