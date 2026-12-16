@@ -541,6 +541,28 @@ def unreachable_sites(state: dict, start: Optional[Vec] = None) -> List[dict]:
     result = []
     for site in state.get("sites", []):
         target = tuple(site["pos"])
+        target_level = site.get("level", 0)
+        if target_level == state.get("me", {}).get("level", 0):
+            path = find_path(state, origin, target)
+            if path and dist(path[-1], target) <= 1e-6:
+                continue
+            if not state.get("ladders"):
+                result.append(site)
+                continue
+        if "levels" in state and "level" in site:
+            target_state = dict(state)
+            target_state["me"] = {**state.get("me", {}), "level": target_level}
+            if not point_walkable(target_state, target, PATH_CLEARANCE):
+                result.append(site)
+                continue
+            route = _level_route(state, origin, target, target_level)
+            tile = float(state.get("map", {}).get("tile", 32))
+            same_cell = (int(origin[0] // tile), int(origin[1] // tile),
+                         state.get("me", {}).get("level", 0)) == (
+                             int(target[0] // tile), int(target[1] // tile), target_level)
+            if not route and not (same_cell and walk_clear(state, origin, target, PATH_CLEARANCE)):
+                result.append(site)
+            continue
         path = find_path(state, origin, target)
         if not path or dist(path[-1], target) > 1e-6:
             result.append(site)

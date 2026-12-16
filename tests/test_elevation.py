@@ -141,6 +141,8 @@ class ElevationMovementTests(unittest.TestCase):
         route = bot_api._level_route(state, (48, 48), (112, 48), 1)
         self.assertEqual([edge[2] for edge in route if edge[2] is not None],
                          ["first", "second"])
+        state["sites"] = [{"name": "other", "pos": (112, 48), "level": 1}]
+        self.assertEqual(bot_api.unreachable_sites(state), [])
 
     def test_navigator_replans_when_landing_is_blocked(self):
         state = self.match.state_builder.build(self.player)
@@ -149,6 +151,14 @@ class ElevationMovementTests(unittest.TestCase):
         state["nav_ground"][3][8] = 0
         state["map_revision"] += 1
         self.assertIsNone(navigator.action(state, (272, 112), 1))
+
+    def test_site_reachability_accounts_for_ladders(self):
+        state = self.match.state_builder.build(self.player)
+        site = {"name": "high", "pos": (272, 112), "radius": 20, "level": 1}
+        state["sites"] = [site]
+        self.assertEqual(bot_api.unreachable_sites(state), [])
+        state["nav_ground"][3][8] = 0
+        self.assertEqual(bot_api.unreachable_sites(state), [site])
 
     def test_melee_cannot_hit_enemy_on_another_floor(self):
         enemy = self.match.teams[1].players[0]
