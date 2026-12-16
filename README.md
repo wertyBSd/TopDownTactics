@@ -208,6 +208,12 @@ python main.py --tournament --teams my_bot,ak_bot,awp_bot --size 3
 убийства и смерти команды в таких ответных убийствах, `trade_ratio` — их
 отношение или `null` при нуле смертей. Эти счётчики включают события до
 технического поражения; окно указано в `trade_window_seconds`.
+`radio_attempted`, `radio_accepted`, `radio_rejected` и `radio_types`
+считают попытки и принятые сообщения по типам, включая сообщения до
+технического поражения; принятие не доказывает доставку или использование.
+`information_use_ratio` и `decision_quality` равны `null`: действия бота
+сами по себе не доказывают, какая информация повлияла на решение или какое
+решение было оптимальным.
 
 Внешний набор передаётся через `--bench-scenarios C:\path\scenarios.json`.
 Команда `python main.py --bench my_bot ak_bot --bench-suite --seed 42`

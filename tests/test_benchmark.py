@@ -61,6 +61,8 @@ class BenchmarkTests(unittest.TestCase):
                 self.position_heatmaps = [{}, {}]
                 self.trade_kills = [0, 0]
                 self.trade_deaths = [0, 0]
+                self.radio_stats = [{"attempted": 0, "accepted": 0, "types": {}}
+                                    for _ in range(2)]
                 created.append(self)
 
             def run_to_end(self):
@@ -132,6 +134,8 @@ class BenchmarkTests(unittest.TestCase):
                 self.position_heatmaps = [{}, {}]
                 self.trade_kills = [0, 0]
                 self.trade_deaths = [0, 0]
+                self.radio_stats = [{"attempted": 0, "accepted": 0, "types": {}}
+                                    for _ in range(2)]
 
             def run_to_end(self):
                 failed = self.seed == 2 and self.first.name == "alpha"
@@ -179,6 +183,25 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(entry["trades"][second], {"kills": 1, "deaths": 0})
         for team in ("alpha", "beta"):
             self.assertEqual(report["summary"][team]["trade_ratio"], 1.0)
+
+    def test_radio_statistics_count_acceptance_without_inferring_usage(self):
+        def finish(match):
+            sender = match.teams[0].players[0]
+            self.assertFalse(match.add_radio(sender, {"type": "invalid"}))
+            self.assertTrue(match.add_radio(sender, {"type": "contact", "site": "A"}))
+            self.assertFalse(match.add_radio(sender, {"type": "contact", "site": "A"}))
+            match._finish_round(config.DEFENSE, "time")
+            return match.result()
+
+        with patch("engine.match.Match.run_to_end", finish):
+            report = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 1, 1)
+        for team in ("alpha", "beta"):
+            result = report["summary"][team]
+            self.assertEqual((result["radio_attempted"], result["radio_accepted"],
+                              result["radio_rejected"]), (3, 1, 2))
+            self.assertEqual(result["radio_types"], {"contact": 1})
+            self.assertIsNone(result["information_use_ratio"])
+            self.assertIsNone(result["decision_quality"])
 
     def test_cli_passes_benchmark_arguments(self):
         specs = [make_spec("alpha"), make_spec("beta")]

@@ -11,7 +11,7 @@ import math
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, TypedDict
 
 from . import combat, config, economy, physics, round as round_rules
 from .entities import Bomb, Decoy, DroppedWeapon, FireZone, Grenade, Hostage, Player
@@ -38,6 +38,12 @@ RADIO_PRIORITY = {
     "save": 1, "force": 1, "clear": 1, "fake": 1,
 }
 BUY_INTENTS = frozenset({"save", "force", "eco", "full_buy"})
+
+
+class RadioStats(TypedDict):
+    attempted: int
+    accepted: int
+    types: Dict[str, int]
 
 
 @dataclass
@@ -184,6 +190,10 @@ class Match:
         self._recent_kills: List[Tuple[float, int, int]] = []
         self.sound_seq = 0
         self.radio_seq = 0
+        self.radio_stats: List[RadioStats] = [
+            {"attempted": 0, "accepted": 0, "types": {}},
+            {"attempted": 0, "accepted": 0, "types": {}},
+        ]
 
         self.round_state = round_rules.RoundState()
         self.round_no = 1
@@ -968,6 +978,16 @@ class Match:
         но **не** правдивость: бот может соврать. Доверять ли радио —
         решение получателя.
         """
+        stats = self.radio_stats[player.team_index]
+        stats["attempted"] += 1
+        accepted = self._accept_radio(player, payload)
+        if accepted:
+            stats["accepted"] += 1
+            kind = payload["type"]
+            stats["types"][kind] = stats["types"].get(kind, 0) + 1
+        return accepted
+
+    def _accept_radio(self, player: Player, payload) -> bool:
         if not isinstance(payload, dict):
             return False
         kind = payload.get("type")

@@ -114,6 +114,13 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                                     "deaths": match.trade_deaths[team.index]}
                         for team in match.teams
                     },
+                    "radio": {
+                        team.name: {
+                            "attempted": match.radio_stats[team.index]["attempted"],
+                            "accepted": match.radio_stats[team.index]["accepted"],
+                            "types": dict(match.radio_stats[team.index]["types"]),
+                        } for team in match.teams
+                    },
                 })
             finally:
                 match.close()
@@ -156,6 +163,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         first_contacts = []
         visited_zone_match_total = position_samples = 0
         trade_kills = trade_deaths = 0
+        radio_attempted = radio_accepted = 0
+        radio_types: Dict[str, int] = {}
         for index, entry in enumerate(matches):
             result = entry["result"]
             for round_result in result.get("round_history", []):
@@ -188,6 +197,11 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             position_samples += sum(cell[2] for cell in heatmap)
             trade_kills += entry["trades"][team.name]["kills"]
             trade_deaths += entry["trades"][team.name]["deaths"]
+            radio = entry["radio"][team.name]
+            radio_attempted += radio["attempted"]
+            radio_accepted += radio["accepted"]
+            for kind, count in radio["types"].items():
+                radio_types[kind] = radio_types.get(kind, 0) + count
         clean_wins_by_seed = [
             sum(entry["result"]["winner"] == team.name for entry in pair)
             for pair in clean_pairs
@@ -217,6 +231,9 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             "position_samples": position_samples,
             "trade_kills": trade_kills, "trade_deaths": trade_deaths,
             "trade_ratio": trade_kills / trade_deaths if trade_deaths else None,
+            "radio_attempted": radio_attempted, "radio_accepted": radio_accepted,
+            "radio_rejected": radio_attempted - radio_accepted, "radio_types": radio_types,
+            "information_use_ratio": None, "decision_quality": None,
             "decision_calls": decision_calls,
             "decision_duration_ms": decision_duration_ms,
             "decision_mean_ms": (decision_duration_ms / decision_calls
