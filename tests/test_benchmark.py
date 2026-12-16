@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from engine.benchmark import run_benchmark
+from engine.benchmark import run_benchmark, run_ladder
 from engine import combat, config
 from engine.loader import discover_bots
 from engine.map import GameMap
@@ -110,6 +110,53 @@ class BenchmarkTests(unittest.TestCase):
             run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 1, 0)
         with self.assertRaises(ValueError):
             run_benchmark(make_spec("alpha"), make_spec("alpha"), 3, 1, 1)
+
+    def test_ladder_rates_all_pairs_in_one_shared_rating(self):
+        teams = [make_spec(name) for name in ("alpha", "beta", "gamma")]
+        with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.05,
+                            ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+            report = run_ladder(teams, 1, 4, 1)
+        self.assertEqual([pair["teams"] for pair in report["pairings"]],
+                         [["alpha", "beta"], ["alpha", "gamma"], ["beta", "gamma"]])
+        self.assertEqual(report["elo_matches"], 6)
+        self.assertAlmostEqual(sum(report["ratings"].values()), 4500)
+        first_pair, second_pair = report["pairings"][:2]
+        after = first_pair["benchmark"]["matches"][-1]["ladder_elo"]["after"]
+        before = second_pair["benchmark"]["matches"][0]["ladder_elo"]["before"]
+        self.assertEqual(after, before)
+        self.assertTrue(all(not match["result"]["forfeits"]
+                            for pair in report["pairings"]
+                            for match in pair["benchmark"]["matches"]))
+        with self.assertRaises(ValueError):
+            run_ladder([teams[0], teams[0]], 1, 1, 1)
+        with self.assertRaises(ValueError):
+            run_ladder(teams, 1, 1, 0)
+
+    def test_ladder_skips_double_forfeit_in_shared_elo(self):
+        class BadBot(IdleBot):
+            def __init__(self):
+                raise RuntimeError("failed")
+
+        report = run_ladder([make_spec("alpha", BadBot), make_spec("beta", BadBot)], 1, 1, 1)
+        self.assertEqual(report["elo_matches"], 0)
+        self.assertEqual(report["ratings"], {"alpha": 1500.0, "beta": 1500.0})
+        self.assertTrue(all(match["ladder_elo"] is None
+                            for match in report["pairings"][0]["benchmark"]["matches"]))
+
+    def test_cli_passes_ladder_options_and_rejects_duplicate_teams(self):
+        specs = [make_spec("alpha"), make_spec("beta"), make_spec("gamma")]
+        with patch.object(main, "discover_bots", return_value=specs), \
+             patch.object(main, "run_ladder", return_value={"ratings": {}}) as run, \
+             patch.object(main, "_save_benchmark", return_value=Path("bench.json")), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main.main(["--bench-ladder", "alpha", "beta", "gamma",
+                                        "--seed", "4", "--bench-seeds", "2",
+                                        "--legacy-info", "--team-separation"]), 0)
+            self.assertEqual(main.main(["--bench-ladder", "alpha", "alpha"]), 2)
+        self.assertEqual([team.name for team in run.call_args.args[0]], ["alpha", "beta", "gamma"])
+        self.assertEqual(run.call_args.args[2:4], (4, 2))
+        self.assertFalse(run.call_args.kwargs["honest_info"])
+        self.assertTrue(run.call_args.kwargs["team_separation"])
 
     def test_builtin_baselines_run_real_benchmark_without_errors(self):
         specs = {spec.name: spec for spec in discover_bots()}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import statistics
+from itertools import combinations
 from typing import Dict, List, Optional
 
 from . import config, economy
@@ -14,6 +15,20 @@ from .scenarios import Scenario
 
 ELO_INITIAL = 1500.0
 ELO_K = 32.0
+
+
+def _rate_match(ratings: Dict[str, float], result: dict) -> Optional[dict]:
+    first, second = result["teams"]
+    winner = result["winner"]
+    if winner is None and not result["draw"]:
+        return None
+    score = 0.5 if result["draw"] else float(winner == first)
+    expected = 1.0 / (1.0 + 10.0 ** ((ratings[second] - ratings[first]) / 400.0))
+    change = ELO_K * (score - expected)
+    before = dict(ratings)
+    ratings[first] += change
+    ratings[second] -= change
+    return {"before": before, "after": dict(ratings)}
 
 
 def _paired_win_interval(wins_by_seed: List[int]) -> Optional[list[float]]:
@@ -130,20 +145,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
     ratings = {team_a.name: ELO_INITIAL, team_b.name: ELO_INITIAL}
     rated_matches = 0
     for entry in matches:
-        result = entry["result"]
-        first, second = result["teams"]
-        winner = result["winner"]
-        if winner is None and not result["draw"]:
-            entry["elo"] = None
-            continue
-        score = 0.5 if result["draw"] else float(winner == first)
-        expected = 1.0 / (1.0 + 10.0 ** ((ratings[second] - ratings[first]) / 400.0))
-        change = ELO_K * (score - expected)
-        before = dict(ratings)
-        ratings[first] += change
-        ratings[second] -= change
-        entry["elo"] = {"before": before, "after": dict(ratings)}
-        rated_matches += 1
+        entry["elo"] = _rate_match(ratings, entry["result"])
+        rated_matches += entry["elo"] is not None
 
     summary: Dict[str, dict] = {}
     clean_pairs = []
@@ -265,4 +268,32 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         "team_separation": team_separation,
         "clean_seed_pairs": len(clean_pairs),
         "summary": summary, "matches": matches,
+    }
+
+
+def run_ladder(teams: List[TeamSpec], team_size: int, seed: int, seed_count: int,
+               honest_info: bool = True, mode: str = "bomb", site_policy: str = "all",
+               team_separation: bool = False) -> dict:
+    """Сравнивает все пары команд и считает общий Elo по результатам матчей."""
+    names = [team.name for team in teams]
+    if len(names) < 2 or len(set(names)) != len(names):
+        raise ValueError("для лестницы нужны как минимум две разные команды")
+    if seed_count < 1:
+        raise ValueError("количество seed должно быть положительным")
+    ratings = {name: ELO_INITIAL for name in names}
+    pairings = []
+    rated_matches = 0
+    for first, second in combinations(teams, 2):
+        benchmark = run_benchmark(
+            first, second, team_size, seed, seed_count, honest_info=honest_info,
+            mode=mode, site_policy=site_policy, team_separation=team_separation,
+        )
+        for entry in benchmark["matches"]:
+            entry["ladder_elo"] = _rate_match(ratings, entry["result"])
+            rated_matches += entry["ladder_elo"] is not None
+        pairings.append({"teams": [first.name, second.name], "benchmark": benchmark})
+    return {
+        "format_version": 1, "teams": names, "elo_initial": ELO_INITIAL,
+        "elo_k": ELO_K, "elo_matches": rated_matches, "ratings": ratings,
+        "pairings": pairings,
     }

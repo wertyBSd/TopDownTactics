@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 from engine import config
-from engine.benchmark import run_benchmark
+from engine.benchmark import run_benchmark, run_ladder
 from engine.loader import TeamSpec, discover_bots
 from engine.match import Match, MatchResult
 from engine.round import REASON_LABELS
@@ -87,6 +87,20 @@ def _save_report(text: str, prefix: str) -> Path:
     path = config.REPORTS_DIR / f"{prefix}_{time.strftime('%Y%m%d_%H%M%S')}.txt"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def _save_benchmark(result: dict) -> Path:
+    config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    suffix = 0
+    while True:
+        path = config.REPORTS_DIR / f"bench_{stamp}_{suffix}.json"
+        try:
+            with path.open("x", encoding="utf-8") as file:
+                json.dump(result, file, ensure_ascii=False, indent=2)
+            return path
+        except FileExistsError:
+            suffix += 1
 
 
 # ---------------------------------------------------------------------------
@@ -218,18 +232,29 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
         result = run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
                                honest_info=not args.legacy_info, **mode_args)
         summary = result["summary"]
-    config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d_%H%M%S")
-    suffix = 0
-    while True:
-        path = config.REPORTS_DIR / f"bench_{stamp}_{suffix}.json"
-        try:
-            with path.open("x", encoding="utf-8") as file:
-                json.dump(result, file, ensure_ascii=False, indent=2)
-            break
-        except FileExistsError:
-            suffix += 1
+    path = _save_benchmark(result)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+    print(f"Отчёт: {path}")
+    return 0
+
+
+def run_headless_ladder(specs: Sequence[TeamSpec], args: argparse.Namespace) -> int:
+    teams = []
+    for name in args.bench_ladder:
+        spec = _resolve(specs, name)
+        if spec is None:
+            print(f"Команда не найдена: {name}", file=sys.stderr)
+            return 2
+        teams.append(spec)
+    if len(teams) < 2 or len({team.name for team in teams}) != len(teams) or args.bench_seeds < 1:
+        print("Нужны разные команды и положительное количество seed.", file=sys.stderr)
+        return 2
+    result = run_ladder(teams, args.size, args.seed if args.seed is not None else 1,
+                        args.bench_seeds, honest_info=not args.legacy_info,
+                        mode=args.mode, site_policy=args.site_policy,
+                        team_separation=args.team_separation)
+    path = _save_benchmark(result)
+    print(json.dumps(result["ratings"], ensure_ascii=False, indent=2))
     print(f"Отчёт: {path}")
     return 0
 
@@ -270,6 +295,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="провести круговой турнир в консоли")
     parser.add_argument("--bench", nargs=2, metavar=("TEAM_A", "TEAM_B"),
                         help="сравнить команды на нескольких seed с обеих сторон")
+    parser.add_argument("--bench-ladder", nargs="+", metavar="TEAM",
+                        help="сравнить все пары команд и рассчитать общую лестницу Elo")
     parser.add_argument("--bench-seeds", type=int, default=20, metavar="N",
                         help="количество seed для бенчмарка (по умолчанию 20)")
     scenarios = parser.add_mutually_exclusive_group()
@@ -296,6 +323,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.bench_ladder and (args.list_bots or args.match or args.tournament or args.bench):
+        print("--bench-ladder нельзя совмещать с другими режимами.", file=sys.stderr)
+        return 2
     if args.bench and (args.list_bots or args.match or args.tournament):
         print("--bench нельзя совмещать с другими режимами.", file=sys.stderr)
         return 2
@@ -319,6 +349,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_headless_tournament(specs, args)
     if args.bench:
         return run_headless_benchmark(specs, args)
+    if args.bench_ladder:
+        return run_headless_ladder(specs, args)
     if args.team_separation:
         return run_gui(honest_info=not args.legacy_info, mode=args.mode,
                        site_policy=args.site_policy, team_separation=True)

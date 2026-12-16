@@ -113,6 +113,9 @@ python main.py --tournament
 
 # Турнир выбранного состава
 python main.py --tournament --teams my_bot,ak_bot,awp_bot --size 3
+
+# Общая Elo-лестница всех пар выбранных ботов
+python main.py --bench-ladder random_bot greedy_bot turtle_bot rusher_bot --seed 42
 ```
 
 Параметры:
@@ -131,6 +134,7 @@ python main.py --tournament --teams my_bot,ak_bot,awp_bot --size 3
 | `--site-policy all\|random` | все точки или одна случайная в каждом раунде режима бомбы |
 | `--team-separation` | включить мягкое расталкивание союзников |
 | `--bench A B` | сравнить команды в обычных матчах, меняя стороны |
+| `--bench-ladder A B ...` | сравнить все пары выбранных команд и построить общую Elo-лестницу |
 | `--bench-seeds N` | количество seed для бенчмарка (по умолчанию 20) |
 | `--bench-scenarios PATH` | внешний JSON-набор карт и стартовых позиций для бенчмарка |
 | `--bench-suite` | встроенные ситуации duel, eco, post-plant, retake, 1v2 и 3v5 |
@@ -169,6 +173,12 @@ python main.py --tournament --teams my_bot,ak_bot,awp_bot --size 3
 `elo_initial`, `elo_k`, `elo_matches`, итоговый `summary[команда].elo` и
 рейтинг до/после каждого матча записываются в отчёт. Рейтинги разных запусков
 и сценариев независимы; порядок матчей влияет на результат.
+`--bench-ladder` запускает обычный бенчмарк для каждой пары в порядке
+указанных команд и ведёт отдельный общий рейтинг: `ratings` содержит итог,
+`pairings` — полные отчёты пар, `ladder_elo` — общий рейтинг до и после
+каждого матча. Парные `elo` при этом остаются независимыми. На лестницу
+действуют те же правила технических поражений; порядок команд влияет на Elo.
+Внешние сценарии и `--bench-suite` пока доступны только для `--bench`.
 Обычные `win_rate` и результаты матчей включают технические поражения.
 Для оценки игры отдельно выводятся `clean_seed_pairs`, `clean_matches`,
 `clean_win_rate` и `clean_win_rate_ci95`: вся пара одного seed исключается,
