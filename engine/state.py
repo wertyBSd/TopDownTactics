@@ -14,7 +14,7 @@ import math
 import zlib
 from typing import Dict, List, Optional, Tuple
 
-from . import config
+from . import config, economy
 from .geometry import angle_diff, angle_to, clamp, v_dist
 from .weapons import (
     BLIND_SPREAD_BONUS,
@@ -146,6 +146,7 @@ class StateBuilder:
             "time_total": 0.0,
             "round": {},
             "score": {"us": 0, "them": 0},
+            "economy": {},
             "me": {},
             "teammates": [],
             "enemies": [],
@@ -619,6 +620,14 @@ class StateBuilder:
         })
         state["score"]["us"] = my_team.score
         state["score"]["them"] = enemy_team.score
+        state["economy"] = {
+            "loss_streak": my_team.loss_streak,
+            "next_loss_bonus": economy.loss_bonus(my_team.loss_streak + 1),
+            "players": [
+                {"id": mate.pid, "money": mate.money, "intent": mate.buy_intent}
+                for mate in my_team.players
+            ],
+        }
         state["tick"] = match.tick_count
         state["time"] = match.round_state.duration
         state["time_total"] = now

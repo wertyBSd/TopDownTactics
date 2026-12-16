@@ -34,6 +34,7 @@ RADIO_PRIORITY = {
     "contact": 2, "request_rotate": 2,
     "save": 1, "force": 1, "clear": 1, "fake": 1,
 }
+BUY_INTENTS = frozenset({"save", "force", "eco", "full_buy"})
 
 
 @dataclass
@@ -297,8 +298,27 @@ class Match:
             self.bomb.reset(None, (self.map.width / 2, self.map.height / 2))
 
         self._add_event("round", f"Раунд {number}: закупка")
-        self._bot_round_start()
-        self._finish_bot_failures()
+        self._bot_buy_intents()
+        if not self._finish_bot_failures():
+            self._bot_round_start()
+            self._finish_bot_failures()
+
+    def _bot_buy_intents(self) -> None:
+        """Собирает намерения всех игроков до начала индивидуальных закупок."""
+        intents = {}
+        for player in self.players:
+            if player.runner is None:
+                continue
+            intent = self._call_bot(player, "buy_intent", self.state_builder.build(player),
+                                    timeout=config.BOT_SETUP_TIMEOUT)
+            if intent is None:
+                continue
+            if isinstance(intent, str) and intent.strip().lower() in BUY_INTENTS:
+                intents[player.pid] = intent.strip().lower()
+            else:
+                get_log().write(player.team, "buy_intent", "неверное намерение закупки")
+        for player in self.players:
+            player.buy_intent = intents.get(player.pid)
 
     def _bot_round_start(self) -> None:
         """Вызов on_round_start и buy перед началом раунда."""

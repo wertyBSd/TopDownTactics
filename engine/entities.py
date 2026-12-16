@@ -50,6 +50,7 @@ class Player:
     chat_count: int = 0
     radio_count: int = 0
     radio_time: float = -999.0
+    buy_intent: Optional[str] = None
     last_attacker: Optional[int] = None
     match_disabled: bool = False
     moving: bool = False
@@ -111,6 +112,7 @@ class Player:
         self.chat_count = 0
         self.radio_count = 0
         self.radio_time = -999.0
+        self.buy_intent = None
         self.last_action = {}
         self.reloading = False
         self.reload_timer = 0.0

@@ -4,10 +4,49 @@ from unittest.mock import patch
 from engine import bot_api, combat, config, economy
 from engine.entities import Player
 from engine.weapons import WEAPONS
-from tests.helpers import make_match, player, put
+from tests.helpers import IdleBot, make_match, make_spec, player, put
 
 
 class PurchaseTests(unittest.TestCase):
+    def test_team_buy_intents_are_shared_before_any_purchase(self):
+        class IntentBot(IdleBot):
+            def buy_intent(self, state):
+                self.during_intent = [entry["intent"] for entry in state["economy"]["players"]]
+                return "save" if state["me"]["index"] == 0 else "force"
+
+            def buy(self, state):
+                self.team_intents = [entry["intent"] for entry in state["economy"]["players"]]
+                self.next_loss_bonus = state["economy"]["next_loss_bonus"]
+                return []
+
+        match = make_match(team_size=2, team_a=make_spec("alpha", IntentBot))
+        self.addCleanup(match.close)
+        for teammate in match.teams[0].players:
+            self.assertEqual(teammate.runner.bot.during_intent, [None, None])
+            self.assertEqual(teammate.runner.bot.team_intents, ["save", "force"])
+            self.assertEqual(teammate.runner.bot.next_loss_bonus, economy.loss_bonus(1))
+        other_state = match.state_builder.build(player(match, 1))
+        self.assertEqual([entry["intent"] for entry in other_state["economy"]["players"]],
+                         [None, None])
+        match.teams[0].loss_streak = 2
+        match._start_round(2)
+        for teammate in match.teams[0].players:
+            self.assertEqual(teammate.runner.bot.during_intent, [None, None])
+            self.assertEqual(teammate.runner.bot.next_loss_bonus, economy.loss_bonus(3))
+
+    def test_invalid_buy_intent_is_logged_and_not_shared(self):
+        class InvalidIntentBot(IdleBot):
+            def buy_intent(self, state):
+                return "incorrect"
+
+        with patch("engine.match.get_log") as log:
+            match = make_match(team_a=make_spec("alpha", InvalidIntentBot))
+        self.addCleanup(match.close)
+        self.assertFalse(match.finished)
+        self.assertIsNone(match.state_builder.build(player(match, 0))
+                          ["economy"]["players"][0]["intent"])
+        self.assertTrue(any(call.args[1] == "buy_intent" for call in log.return_value.write.call_args_list))
+
     def test_defuse_time_helper_uses_kit_and_known_progress(self):
         match = make_match()
         self.addCleanup(match.close)

@@ -30,6 +30,11 @@ class RoundFailure(IdleBot):
         raise RuntimeError("round failed")
 
 
+class IntentFailure(IdleBot):
+    def buy_intent(self, state):
+        raise RuntimeError("intent failed")
+
+
 class BuyFailure(IdleBot):
     def buy(self, state):
         raise RuntimeError("buy failed")
@@ -47,7 +52,7 @@ class ForfeitTests(unittest.TestCase):
         return match
 
     def test_creation_failures_cause_technical_loss(self):
-        for bot in (ConstructorFailure, SetupFailure, RoundFailure, BuyFailure):
+        for bot in (ConstructorFailure, SetupFailure, IntentFailure, RoundFailure, BuyFailure):
             with self.subTest(bot=bot.__name__):
                 match = self.match(bot)
                 self.assertTrue(match.finished)
