@@ -21,7 +21,7 @@ from engine.benchmark import run_benchmark, run_ladder
 from engine.loader import TeamSpec, discover_bots
 from engine.match import Match, MatchResult
 from engine.round import REASON_LABELS
-from engine.scenarios import benchmark_scenarios, load_scenarios
+from engine.scenarios import Scenario, benchmark_scenarios, load_scenarios
 from engine.tournament import Tournament
 
 
@@ -200,16 +200,7 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
     seed = args.seed if args.seed is not None else 1
     if args.bench_scenarios or args.bench_suite:
         try:
-            scenarios = (benchmark_scenarios() if args.bench_suite else
-                         load_scenarios(Path(args.bench_scenarios)))
-            for scenario in scenarios:
-                game_map = scenario.create_map(args.size)
-                if scenario.planted_bomb is not None and (
-                        args.mode != "bomb" or args.site_policy != "all"):
-                    raise ValueError("Заложенная бомба требует режим bomb и все активные точки")
-                if (args.mode in ("hostage", "vip") and
-                        not game_map.walkable_circle(*game_map.sites[0].pos, config.PLAYER_RADIUS)):
-                    raise ValueError(f"{scenario.name}: точка заложника или VIP недоступна")
+            scenarios = _benchmark_scenarios(args)
         except (OSError, ValueError) as exc:
             print(f"Ошибка набора сценариев: {exc}", file=sys.stderr)
             return 2
@@ -238,6 +229,19 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
     return 0
 
 
+def _benchmark_scenarios(args: argparse.Namespace) -> List[Scenario]:
+    scenarios = (benchmark_scenarios() if args.bench_suite else
+                 load_scenarios(Path(args.bench_scenarios)))
+    for scenario in scenarios:
+        game_map = scenario.create_map(args.size)
+        if scenario.planted_bomb is not None and (args.mode != "bomb" or args.site_policy != "all"):
+            raise ValueError("Заложенная бомба требует режим bomb и все активные точки")
+        if (args.mode in ("hostage", "vip") and
+                not game_map.walkable_circle(*game_map.sites[0].pos, config.PLAYER_RADIUS)):
+            raise ValueError(f"{scenario.name}: точка заложника или VIP недоступна")
+    return scenarios
+
+
 def run_headless_ladder(specs: Sequence[TeamSpec], args: argparse.Namespace) -> int:
     teams = []
     for name in args.bench_ladder:
@@ -249,12 +253,27 @@ def run_headless_ladder(specs: Sequence[TeamSpec], args: argparse.Namespace) -> 
     if len(teams) < 2 or len({team.name for team in teams}) != len(teams) or args.bench_seeds < 1:
         print("Нужны разные команды и положительное количество seed.", file=sys.stderr)
         return 2
-    result = run_ladder(teams, args.size, args.seed if args.seed is not None else 1,
-                        args.bench_seeds, honest_info=not args.legacy_info,
-                        mode=args.mode, site_policy=args.site_policy,
-                        team_separation=args.team_separation)
+    if args.bench_scenarios or args.bench_suite:
+        try:
+            scenarios = _benchmark_scenarios(args)
+        except (OSError, ValueError) as exc:
+            print(f"Ошибка набора сценариев: {exc}", file=sys.stderr)
+            return 2
+        results = [run_ladder(
+            teams, args.size, args.seed if args.seed is not None else 1, args.bench_seeds,
+            honest_info=not args.legacy_info, mode=args.mode, site_policy=args.site_policy,
+            team_separation=args.team_separation, scenario=scenario,
+        ) for scenario in scenarios]
+        result = {"format_version": 1, "scenarios": results}
+        summary = {item["scenario"]: item["ratings"] for item in results}
+    else:
+        result = run_ladder(teams, args.size, args.seed if args.seed is not None else 1,
+                            args.bench_seeds, honest_info=not args.legacy_info,
+                            mode=args.mode, site_policy=args.site_policy,
+                            team_separation=args.team_separation)
+        summary = result["ratings"]
     path = _save_benchmark(result)
-    print(json.dumps(result["ratings"], ensure_ascii=False, indent=2))
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
     print(f"Отчёт: {path}")
     return 0
 
@@ -329,8 +348,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.bench and (args.list_bots or args.match or args.tournament):
         print("--bench нельзя совмещать с другими режимами.", file=sys.stderr)
         return 2
-    if (args.bench_scenarios or args.bench_suite) and not args.bench:
-        print("--bench-scenarios и --bench-suite требуют --bench.", file=sys.stderr)
+    if (args.bench_scenarios or args.bench_suite) and not (args.bench or args.bench_ladder):
+        print("--bench-scenarios и --bench-suite требуют --bench или --bench-ladder.", file=sys.stderr)
         return 2
     if args.stuck_report is not None and not args.match:
         print("--stuck-report требует --match.", file=sys.stderr)

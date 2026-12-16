@@ -273,7 +273,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
 
 def run_ladder(teams: List[TeamSpec], team_size: int, seed: int, seed_count: int,
                honest_info: bool = True, mode: str = "bomb", site_policy: str = "all",
-               team_separation: bool = False) -> dict:
+               team_separation: bool = False, scenario: Optional[Scenario] = None) -> dict:
     """Сравнивает все пары команд и считает общий Elo по результатам матчей."""
     names = [team.name for team in teams]
     if len(names) < 2 or len(set(names)) != len(names):
@@ -287,6 +287,7 @@ def run_ladder(teams: List[TeamSpec], team_size: int, seed: int, seed_count: int
         benchmark = run_benchmark(
             first, second, team_size, seed, seed_count, honest_info=honest_info,
             mode=mode, site_policy=site_policy, team_separation=team_separation,
+            scenario=scenario,
         )
         for entry in benchmark["matches"]:
             entry["ladder_elo"] = _rate_match(ratings, entry["result"])
@@ -295,5 +296,6 @@ def run_ladder(teams: List[TeamSpec], team_size: int, seed: int, seed_count: int
     return {
         "format_version": 1, "teams": names, "elo_initial": ELO_INITIAL,
         "elo_k": ELO_K, "elo_matches": rated_matches, "ratings": ratings,
-        "pairings": pairings,
+        "scenario": scenario.name if scenario else "standard_match",
+        "scenario_sha256": scenario.digest if scenario else None, "pairings": pairings,
     }

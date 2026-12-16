@@ -143,6 +143,36 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(all(match["ladder_elo"] is None
                             for match in report["pairings"][0]["benchmark"]["matches"]))
 
+    def test_ladder_runs_each_pair_on_the_selected_scenario(self):
+        scenario = benchmark_scenarios()[0]
+        teams = [make_spec(name) for name in ("alpha", "beta", "gamma")]
+        with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.05,
+                            ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+            report = run_ladder(teams, 3, 5, 1, scenario=scenario)
+        self.assertEqual((report["scenario"], report["scenario_sha256"]),
+                         (scenario.name, scenario.digest))
+        for pair in report["pairings"]:
+            self.assertEqual(pair["benchmark"]["scenario_sha256"], scenario.digest)
+            self.assertEqual(pair["benchmark"]["initial_side_sizes"], {"attack": 1, "defense": 1})
+
+    def test_cli_builds_separate_ladders_for_each_scenario(self):
+        specs = [make_spec("alpha"), make_spec("beta")]
+        scenarios = benchmark_scenarios()[:2]
+
+        def fake_ladder(*args, scenario, **kwargs):
+            return {"scenario": scenario.name, "ratings": {"alpha": 1500, "beta": 1500}}
+
+        with patch.object(main, "discover_bots", return_value=specs), \
+             patch.object(main, "benchmark_scenarios", return_value=scenarios), \
+             patch.object(main, "run_ladder", side_effect=fake_ladder) as run, \
+             patch.object(main, "_save_benchmark", return_value=Path("bench.json")) as save, \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main.main(["--bench-ladder", "alpha", "beta", "--bench-suite",
+                                        "--bench-seeds", "1"]), 0)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual([item["scenario"] for item in save.call_args.args[0]["scenarios"]],
+                         [scenario.name for scenario in scenarios])
+
     def test_cli_passes_ladder_options_and_rejects_duplicate_teams(self):
         specs = [make_spec("alpha"), make_spec("beta"), make_spec("gamma")]
         with patch.object(main, "discover_bots", return_value=specs), \
