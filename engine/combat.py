@@ -187,6 +187,9 @@ def fire_weapon(match, player: Player) -> None:
                   start[1] + (end[1] - start[1]) * target_t)
         distance = v_dist(start, impact)
         damage = weapon.damage * damage_falloff(distance, weapon.range) * penalty
+        head_t = segment_circle_t(start, end, target.pos, config.HEAD_RADIUS)
+        if head_t is not None and head_t <= solid_t and not target.has_helmet:
+            damage *= config.HEADSHOT_MULT
         player.shots_hit += 1
         match.add_tracer(start, impact, player.side, True)
         match.add_impact(impact, "blood")

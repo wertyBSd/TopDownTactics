@@ -58,6 +58,8 @@ WEAPON_PICKUP_RADIUS = 34.0
 # ---------------------------------------------------------------------------
 PLAYER_HP = 100
 PLAYER_RADIUS = 11.0
+HEAD_RADIUS = PLAYER_RADIUS * 0.4
+HEADSHOT_MULT = 2.0
 BASE_SPEED = 200.0
 VIEW_RANGE = 900.0
 VIEW_FOV_DEG = 110.0
@@ -135,6 +137,7 @@ LOSS_REWARDS = (1400, 1900, 2400, 2900, 3400)
 PLANT_REWARD = 300
 DEFUSE_REWARD = 300
 ARMOR_PRICE = 650
+HELMET_PRICE = 350
 ARMOR_POINTS = 100
 ARMOR_ABSORB = 0.5             # доля урона, которую поглощает броня
 

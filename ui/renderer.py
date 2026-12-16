@@ -355,6 +355,8 @@ class Renderer:
             pygame.draw.circle(surface, (30, 27, 24), (x, y), 6)
             pygame.draw.circle(surface, _scale(color, 1.12), (x, y), 5)
             pygame.draw.circle(surface, _scale(color, 1.6), (x - 1, y - 1), 2)
+            if player.has_helmet:
+                pygame.draw.circle(surface, (205, 215, 225), (x, y), 6, 1)
 
             # Оружие в руках.
             start = 4.0

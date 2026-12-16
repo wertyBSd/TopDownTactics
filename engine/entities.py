@@ -22,6 +22,7 @@ class Player:
     angle: float = 0.0
     hp: int = config.PLAYER_HP
     armor: int = 0
+    has_helmet: bool = False
     money: int = config.START_MONEY
     alive: bool = True
     weapon_key: str = DEFAULT_WEAPON
@@ -128,6 +129,7 @@ class Player:
         self.ammo = WEAPONS[DEFAULT_WEAPON].mag
         self.reserve = WEAPONS[DEFAULT_WEAPON].reserve
         self.armor = 0
+        self.has_helmet = False
         self.has_defuse_kit = False
         self.grenades = {"he": 0, "smoke": 0, "flash": 0}
         self.has_bomb = False

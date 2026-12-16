@@ -8,6 +8,21 @@ from tests.helpers import make_match, player, put
 
 
 class PurchaseTests(unittest.TestCase):
+    def test_helmet_is_separate_from_armor_and_persists_until_death(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        p = player(match, 0)
+        p.money = 1000
+        self.assertTrue(economy.purchase(p, "helmet")[0])
+        self.assertTrue(p.has_helmet)
+        self.assertEqual(p.armor, 0)
+        self.assertEqual(p.money, 1000 - config.HELMET_PRICE)
+        self.assertFalse(economy.purchase(p, "helmet")[0])
+        p.spawn_at((100, 100))
+        self.assertTrue(p.has_helmet)
+        p.strip_gear()
+        self.assertFalse(p.has_helmet)
+
     def test_defuse_kit_purchase_and_restrictions(self):
         match = make_match()
         self.addCleanup(match.close)

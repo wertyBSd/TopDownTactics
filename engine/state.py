@@ -75,7 +75,8 @@ class StateBuilder:
             {"name": s.name, "pos": (s.x, s.y), "radius": s.radius}
             for s in game_map.sites
         ]
-        shop = {"armor": config.ARMOR_PRICE, "defuse_kit": config.DEFUSE_KIT_PRICE}
+        shop = {"armor": config.ARMOR_PRICE, "helmet": config.HELMET_PRICE,
+                "defuse_kit": config.DEFUSE_KIT_PRICE}
         for key, weapon in WEAPONS.items():
             shop[key] = weapon.price
         for key, data in GRENADES.items():
@@ -171,7 +172,7 @@ class StateBuilder:
         match = self.match
         state = self._cache.get(player.pid) or self._new_state(player)
         state["api_version"] = 2 if match.honest_info else 1
-        state["rules"] = {"honest_info": match.honest_info}
+        state["rules"] = {"honest_info": match.honest_info, "headshots": True}
         my_team = match.teams[player.team_index]
         enemy_team = match.teams[1 - player.team_index]
 
@@ -198,6 +199,7 @@ class StateBuilder:
                 "pos": (enemy.x, enemy.y),
                 "hp": enemy.hp,
                 "armor": enemy.armor,
+                "has_helmet": enemy.has_helmet,
                 "weapon": enemy.weapon_key,
                 "weapon_name": enemy.weapon.name if enemy.has_weapon else "Нож",
                 "has_weapon": enemy.has_weapon,
@@ -280,6 +282,7 @@ class StateBuilder:
                 "pos": (mate.x, mate.y),
                 "hp": mate.hp,
                 "armor": mate.armor,
+                "has_helmet": mate.has_helmet,
                 "has_defuse_kit": mate.has_defuse_kit,
                 "alive": mate.alive,
                 "weapon": mate.weapon_key,
@@ -541,6 +544,7 @@ class StateBuilder:
             "angle": player.angle,
             "hp": player.hp,
             "armor": player.armor,
+            "has_helmet": player.has_helmet,
             "has_defuse_kit": player.has_defuse_kit,
             "money": player.money,
             "alive": player.alive,
@@ -581,6 +585,8 @@ class StateBuilder:
             "damage": weapon.damage,
             "cooldown": weapon.cooldown,
             "target_radius": config.PLAYER_RADIUS,
+            "head_radius": config.HEAD_RADIUS,
+            "headshot_mult": config.HEADSHOT_MULT,
             "knife": {
                 "range": config.KNIFE_RANGE,
                 "damage": config.KNIFE_DAMAGE,

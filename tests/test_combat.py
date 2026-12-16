@@ -84,6 +84,28 @@ class DamageTests(unittest.TestCase):
 
 
 class ShootingTests(unittest.TestCase):
+    def test_helmet_protects_head_but_not_body_hits(self):
+        def hp_after_shot(has_helmet, offset):
+            match = make_match()
+            self.addCleanup(match.close)
+            no_spread(match)
+            attacker = player(match, 0)
+            victim = player(match, 1)
+            put(attacker, 1040, 112, math.atan2(offset, 100))
+            put(victim, 1140, 112)
+            victim.has_helmet = has_helmet
+            combat.fire_weapon(match, attacker)
+            self.assertTrue(match.tracers[-1]["hit"])
+            return victim.hp
+
+        unprotected_head = hp_after_shot(False, 0)
+        protected_head = hp_after_shot(True, 0)
+        body = hp_after_shot(False, 8)
+        protected_body = hp_after_shot(True, 8)
+        self.assertLess(unprotected_head, protected_head)
+        self.assertEqual(body, protected_body)
+        self.assertEqual(protected_head, body)
+
     def test_hit_deals_damage_and_tracer(self):
         match = make_match()
         no_spread(match)
