@@ -2,7 +2,8 @@ import math
 import types
 import unittest
 
-from engine import combat, config, economy
+from engine import combat, config, economy, physics
+from engine.entities import FireZone
 from engine.match import Match
 from tests.helpers import IdleBot, make_match, player, put
 
@@ -12,6 +13,64 @@ def no_spread(match: Match) -> None:
 
 
 class DamageTests(unittest.TestCase):
+    def test_fire_damages_enemies_blocks_entry_and_allows_escape(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        owner = player(match, 0)
+        enemy = player(match, 1)
+        put(owner, 1030, 115)
+        put(enemy, 1070, 115)
+        self.assertTrue(economy.purchase(owner, "molotov")[0])
+        self.assertTrue(combat.throw_grenade(match, owner, "molotov", enemy.pos))
+        match.time = 1.0
+        combat.update_grenades(match, config.GRENADE_TRAVEL)
+        self.assertEqual(len(match.fires), 1)
+        self.assertEqual(enemy.hp, 100)
+        match.time += config.FIRE_DAMAGE_INTERVAL
+        combat.update_grenades(match, config.FIRE_DAMAGE_INTERVAL)
+        self.assertEqual(enemy.hp, 95)
+        self.assertEqual(owner.hp, 100)
+        physics.move_player(enemy, match.map, (1, 0), 0.2, match.fires)
+        self.assertGreater(enemy.x, 1070)
+        put(enemy, 1200, 115)
+        physics.move_player(enemy, match.map, (-1, 0), 0.5, match.fires)
+        self.assertGreaterEqual(math.dist(enemy.pos, (1070, 115)),
+                                config.FIRE_RADIUS + config.PLAYER_RADIUS - 1e-6)
+        match.time = 1.0 + config.FIRE_DURATION
+        combat.update_grenades(match, config.FIRE_DURATION)
+        self.assertEqual(match.fires, [])
+
+    def test_fire_visibility_and_round_reset(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        owner = player(match, 0)
+        observer = player(match, 1)
+        put(owner, 1030, 115)
+        put(observer, 1170, 115, 0)
+        self.assertTrue(economy.purchase(owner, "molotov")[0])
+        self.assertTrue(combat.throw_grenade(match, owner, "molotov", (1070, 115)))
+        combat.update_grenades(match, config.GRENADE_TRAVEL)
+        self.assertEqual(match.state_builder.build(observer)["fires"], [])
+        observer.angle = math.pi
+        self.assertEqual(match.state_builder.build(observer)["fires"][0]["pos"], (1070, 115))
+        match._start_round(2)
+        self.assertEqual(match.fires, [])
+
+    def test_wall_blocks_fire_damage_and_fire_movement_barrier(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        owner = player(match, 0)
+        enemy = player(match, 1)
+        put(owner, 624, 400)
+        put(enemy, 752, 400)
+        fire = FireZone(624, 400, 200, 5, 0.25, owner.pid, owner.side)
+        match.fires.append(fire)
+        match.time = 0.25
+        combat.update_grenades(match, 0.25)
+        self.assertEqual(enemy.hp, 100)
+        self.assertEqual(physics.move_circle(match.map, 752, 400, -2, 0,
+                                             fires=match.fires), (750, 400))
+
     def test_tap_fire_fires_only_on_decision_tick(self):
         match = make_match()
         self.addCleanup(match.close)

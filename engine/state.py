@@ -155,6 +155,7 @@ class StateBuilder:
             "sounds": [],
             "smokes": [],
             "decoys": [],
+            "fires": [],
             "ground_weapons": [],
             "bomb": {},
             "combat": {},
@@ -672,6 +673,11 @@ class StateBuilder:
             {"pos": decoy.pos, "time_left": max(0.0, decoy.until - now)}
             for decoy in match.decoys
             if decoy.until > now and (not match.honest_info or self._player_visibility(player, decoy)[0])
+        ]
+        state["fires"] = [
+            {"pos": fire.pos, "radius": fire.radius, "time_left": max(0.0, fire.until - now)}
+            for fire in match.fires
+            if fire.until > now and (not match.honest_info or self._player_visibility(player, fire)[0])
         ]
         spawns = match.map.spawns_for(player.side)
         if spawns:

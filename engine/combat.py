@@ -6,7 +6,7 @@ import math
 from typing import Optional, Tuple
 
 from . import config
-from .entities import Decoy, Grenade, Player
+from .entities import Decoy, FireZone, Grenade, Player
 from .geometry import (
     angle_diff,
     angle_to,
@@ -299,7 +299,27 @@ def update_grenades(match, dt: float) -> None:
                 grenade.tx, grenade.ty, grenade.team,
                 match.time + config.DECOY_DURATION, match.time,
             ))
+        elif grenade.kind in ("molotov", "incendiary"):
+            match.fires.append(FireZone(
+                grenade.tx, grenade.ty, config.FIRE_RADIUS,
+                match.time + config.FIRE_DURATION,
+                match.time + config.FIRE_DAMAGE_INTERVAL,
+                grenade.owner_pid, grenade.side,
+            ))
+            match.add_sound(grenade.tx, grenade.ty, "explosion", grenade.team, -1)
     match.grenades = remaining
+    for fire in match.fires:
+        while fire.next_damage <= match.time and fire.next_damage <= fire.until:
+            owner = match.player_by_id(fire.owner_pid)
+            for target in match.players:
+                if (target.alive and target.side != fire.side
+                        and v_dist(target.pos, fire.pos) <= fire.radius
+                        and match.map.los_clear(fire.pos, target.pos, ())):
+                    apply_damage(match, target,
+                                 config.FIRE_DAMAGE_PER_SECOND * config.FIRE_DAMAGE_INTERVAL,
+                                 owner, "Огонь", "fire")
+            fire.next_damage += config.FIRE_DAMAGE_INTERVAL
+    match.fires = [fire for fire in match.fires if fire.until > match.time]
     for decoy in match.decoys:
         while decoy.next_sound <= match.time and decoy.next_sound < decoy.until:
             kind = "shot" if decoy.sounds_emitted % 2 == 0 else "step"

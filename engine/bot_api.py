@@ -645,7 +645,7 @@ def plan_purchase(state: dict, items: Sequence[str]) -> List[str]:
     prices = state.get("shop", {})
     grenades = me_info["grenades"]
     grenade_types = set(state.get("rules", {}).get(
-        "grenade_types", ("he", "smoke", "flash", "decoy"))) | set(grenades)
+        "grenade_types", ("he", "smoke", "flash", "decoy", "molotov", "incendiary"))) | set(grenades)
     grenade_count = sum(grenades.values())
     grenade_limit = state.get("rules", {}).get("grenade_limit", 4)
     plan: List[str] = []
@@ -658,6 +658,12 @@ def plan_purchase(state: dict, items: Sequence[str]) -> List[str]:
                 me_info.get("side") != "defense" or me_info.get("has_defuse_kit", False)
                 or item in plan):
             continue
+        if item in ("molotov", "incendiary"):
+            if ((item == "molotov" and me_info.get("side") != "attack") or
+                    (item == "incendiary" and me_info.get("side") != "defense") or
+                    any(grenades.get(kind, 0) or kind in plan
+                        for kind in ("molotov", "incendiary"))):
+                continue
         if item in grenade_types and (
                 grenades.get(item, 0) >= 1 or item in plan or grenade_count >= grenade_limit):
             continue

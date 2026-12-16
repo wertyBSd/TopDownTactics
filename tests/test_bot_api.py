@@ -279,6 +279,16 @@ class EconomyHelpersTests(unittest.TestCase):
         self.state["me"]["grenades"]["other"] = 4
         self.assertEqual(api.plan_purchase(self.state, ["decoy"]), [])
 
+    def test_plan_purchase_respects_incendiary_side_and_slot(self):
+        self.state["me"]["money"] = 2000
+        self.state["me"]["side"] = "attack"
+        self.state["shop"].update({"molotov": 400, "incendiary": 600})
+        self.assertEqual(api.plan_purchase(self.state, ["incendiary", "molotov", "molotov"]),
+                         ["molotov"])
+        self.state["me"]["side"] = "defense"
+        self.state["me"]["grenades"]["molotov"] = 1
+        self.assertEqual(api.plan_purchase(self.state, ["incendiary"]), [])
+
     def test_expected_ttk_accounts_for_misses_and_instant_first_shot(self):
         self.assertAlmostEqual(api.expected_ttk(25, 600, 100, 1.0), 0.3)
         self.assertAlmostEqual(api.expected_ttk(25, 600, 100, 0.5), 0.7)

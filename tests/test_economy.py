@@ -8,6 +8,19 @@ from tests.helpers import IdleBot, make_match, make_spec, player, put
 
 
 class PurchaseTests(unittest.TestCase):
+    def test_incendiary_purchase_respects_side_and_shared_slot(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        defender = player(match, 1)
+        attacker.money = defender.money = 2000
+        self.assertFalse(economy.purchase(attacker, "incendiary")[0])
+        self.assertFalse(economy.purchase(defender, "molotov")[0])
+        self.assertTrue(economy.purchase(attacker, "molotov")[0])
+        attacker.side = config.DEFENSE
+        self.assertFalse(economy.purchase(attacker, "incendiary")[0])
+        self.assertTrue(economy.purchase(defender, "incendiary")[0])
+
     def test_team_buy_intents_are_shared_before_any_purchase(self):
         class IntentBot(IdleBot):
             def buy_intent(self, state):

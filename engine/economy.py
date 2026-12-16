@@ -72,6 +72,12 @@ def purchase(player: Player, item: str) -> Tuple[bool, str]:
         return True, ""
 
     if key in GRENADES:
+        if ((key == "molotov" and player.side != config.ATTACK) or
+                (key == "incendiary" and player.side != config.DEFENSE)):
+            return False, "граната недоступна этой стороне"
+        if key in ("molotov", "incendiary") and any(
+                player.grenades.get(kind, 0) for kind in ("molotov", "incendiary")):
+            return False, "зажигательная граната уже есть"
         if player.grenades.get(key, 0) >= 1:
             return False, f"уже есть {item_label(key)}"
         if sum(player.grenades.values()) >= config.GRENADE_LIMIT:

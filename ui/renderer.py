@@ -494,10 +494,17 @@ class Renderer:
             pygame.draw.circle(layer, (210, 214, 222, max(0, alpha - 60)),
                                (int(smoke.x), int(smoke.y)), int(smoke.radius), 3)
 
+        for fire in match.fires:
+            pygame.draw.circle(layer, (255, 115, 25, 115),
+                               (int(fire.x), int(fire.y)), int(fire.radius))
+            pygame.draw.circle(layer, (255, 190, 50, 180),
+                               (int(fire.x), int(fire.y)), int(fire.radius), 3)
+
         for grenade in match.grenades:
             gx, gy = grenade.pos
             color = {"he": (90, 150, 80), "smoke": (180, 184, 192),
-                     "flash": (250, 245, 210), "decoy": (210, 165, 90)}.get(grenade.kind, WHITE)
+                     "flash": (250, 245, 210), "decoy": (210, 165, 90),
+                     "molotov": (230, 115, 40), "incendiary": (230, 115, 40)}.get(grenade.kind, WHITE)
             pygame.draw.circle(surface, (10, 12, 16), (int(gx), int(gy)), 5)
             pygame.draw.circle(surface, color, (int(gx), int(gy)), 4)
         for decoy in match.decoys:

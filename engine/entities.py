@@ -215,6 +215,21 @@ class Bomb:
 
 
 @dataclass
+class FireZone:
+    x: float
+    y: float
+    radius: float
+    until: float
+    next_damage: float
+    owner_pid: int
+    side: str
+
+    @property
+    def pos(self) -> Tuple[float, float]:
+        return (self.x, self.y)
+
+
+@dataclass
 class Decoy:
     x: float
     y: float

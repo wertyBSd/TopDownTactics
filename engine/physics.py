@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from typing import Tuple
+from typing import Sequence, Tuple
 
 from . import config
-from .geometry import v_norm
+from .entities import FireZone
+from .geometry import segment_circle_intersects, v_dist, v_norm
 from .map import GameMap
 
 
@@ -17,6 +18,7 @@ def move_circle(
     dx: float,
     dy: float,
     radius: float = config.PLAYER_RADIUS,
+    fires: Sequence[FireZone] = (),
 ) -> Tuple[float, float]:
     """Двигает круг с раздельным разрешением коллизий по осям.
 
@@ -29,15 +31,33 @@ def move_circle(
     sy = dy / steps
     for _ in range(steps):
         nx = x + sx
-        if game_map.walkable_circle(nx, y, radius):
+        if (game_map.walkable_circle(nx, y, radius) and
+                _fire_path_clear(game_map, (x, y), (nx, y), radius, fires)):
             x = nx
         ny = y + sy
-        if game_map.walkable_circle(x, ny, radius):
+        if (game_map.walkable_circle(x, ny, radius) and
+                _fire_path_clear(game_map, (x, y), (x, ny), radius, fires)):
             y = ny
     return x, y
 
 
-def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float) -> float:
+def _fire_path_clear(game_map: GameMap, start, end, radius: float,
+                     fires: Sequence[FireZone]) -> bool:
+    for fire in fires:
+        blocked_radius = fire.radius + radius
+        start_distance = v_dist(start, fire.pos)
+        if not game_map.los_clear(fire.pos, end, ()):
+            continue
+        if start_distance <= blocked_radius:
+            if v_dist(end, fire.pos) + 1e-9 < start_distance:
+                return False
+        elif segment_circle_intersects(start, end, fire.pos, blocked_radius):
+            return False
+    return True
+
+
+def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float,
+                fires: Sequence[FireZone] = ()) -> float:
     """Применяет нормализованное направление движения к игроку.
 
     Возвращает фактически пройденное расстояние (для шагов).
@@ -58,7 +78,8 @@ def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float)
     dy = direction[1] * speed * dt
     old = (player.x, player.y)
     intended = math.hypot(dx, dy)
-    player.x, player.y = move_circle(game_map, player.x, player.y, dx, dy, config.PLAYER_RADIUS)
+    player.x, player.y = move_circle(game_map, player.x, player.y, dx, dy,
+                                     config.PLAYER_RADIUS, fires)
     progressed = math.hypot(player.x - old[0], player.y - old[1])
 
     if intended > 1e-6 and progressed < intended * 0.15:
@@ -71,7 +92,7 @@ def move_player(player, game_map: GameMap, move: Tuple[float, float], dt: float)
             nx, ny = move_circle(
                 game_map, old[0], old[1],
                 math.cos(angle) * intended, math.sin(angle) * intended,
-                config.PLAYER_RADIUS,
+                config.PLAYER_RADIUS, fires,
             )
             progress = math.hypot(nx - old[0], ny - old[1])
             if progress > best_progress + 1e-6:

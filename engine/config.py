@@ -160,6 +160,10 @@ SMOKE_RADIUS = 85.0
 SMOKE_DURATION = 14.0
 FLASH_RADIUS = 350.0
 FLASH_DURATION = 3.0
+FIRE_RADIUS = 70.0
+FIRE_DURATION = 7.0
+FIRE_DAMAGE_PER_SECOND = 20.0
+FIRE_DAMAGE_INTERVAL = 0.25
 
 # ---------------------------------------------------------------------------
 # Боты

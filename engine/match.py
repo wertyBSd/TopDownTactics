@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import combat, config, economy, physics, round as round_rules
-from .entities import Bomb, Decoy, DroppedWeapon, Grenade, Player
+from .entities import Bomb, Decoy, DroppedWeapon, FireZone, Grenade, Player
 from .geometry import angle_to, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
 from .map import GameMap, Smoke
@@ -114,6 +114,7 @@ class Match:
         self.smokes: List[Smoke] = []
         self.grenades: List[Grenade] = []
         self.decoys: List[Decoy] = []
+        self.fires: List[FireZone] = []
         self.tracers: List[dict] = []
         self.impacts: List[dict] = []
         self.blasts: List[dict] = []
@@ -281,6 +282,7 @@ class Match:
         self.smokes.clear()
         self.grenades.clear()
         self.decoys.clear()
+        self.fires.clear()
         self.dropped_weapons.clear()
         self.tracers.clear()
         self.impacts.clear()
@@ -557,7 +559,8 @@ class Match:
                 if math.isfinite(mx) and math.isfinite(my):
                     mx = max(-1.0, min(1.0, mx))
                     my = max(-1.0, min(1.0, my))
-                    moved = physics.move_player(player, self.map, (mx, my), dt)
+                    active_fires = [fire for fire in self.fires if fire.until > self.time]
+                    moved = physics.move_player(player, self.map, (mx, my), dt, active_fires)
         except (TypeError, ValueError, IndexError):
             moved = 0.0
         player.moving = moved > 0.05
