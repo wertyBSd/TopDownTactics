@@ -147,6 +147,7 @@ def instantiate_team(
     team_size: int,
     seed: int,
     timeout: float = config.BOT_SETUP_TIMEOUT,
+    captain_only: bool = False,
 ) -> BotBundle:
     """Создаёт ``team_size`` экземпляров бота одной команды."""
     bundle = BotBundle(name=spec.name)
@@ -154,7 +155,7 @@ def instantiate_team(
         bundle.errors.append(spec.load_error or "класс бота не найден")
         return bundle
 
-    for index in range(team_size):
+    for index in range(1 if captain_only else team_size):
         ok, bot, error, timed_out = _limited_call(spec.bot_class, timeout)
         if not ok:
             bundle.constructor_timeouts += int(timed_out)

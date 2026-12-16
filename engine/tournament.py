@@ -6,14 +6,24 @@
 
 from __future__ import annotations
 
+import random
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from . import config
-from .loader import TeamSpec
+from .loader import TeamSpec, instantiate_team
 from .match import Match, MatchResult
+from .sandbox import BotTimeout, get_log
+from .scenarios import Scenario
+
+
+class _MapVetoFailure(Exception):
+    def __init__(self, team: str, reason: str) -> None:
+        self.team = team
+        self.reason = reason
+        super().__init__(reason)
 
 
 # ---------------------------------------------------------------------------
@@ -28,6 +38,9 @@ class Fixture:
     team_a: TeamSpec
     team_b: TeamSpec
     result: Optional[MatchResult] = None
+    map_name: Optional[str] = None
+    map_sha256: Optional[str] = None
+    veto_history: List[dict] = field(default_factory=list)
 
     @property
     def played(self) -> bool:
@@ -35,9 +48,11 @@ class Fixture:
 
     def label(self) -> str:
         if self.result is None:
-            return f"{self.team_a.name} — {self.team_b.name}"
-        return (f"{self.team_a.name} {self.result.score[0]}:{self.result.score[1]} "
-                f"{self.team_b.name}")
+            label = f"{self.team_a.name} — {self.team_b.name}"
+        else:
+            label = (f"{self.team_a.name} {self.result.score[0]}:{self.result.score[1]} "
+                     f"{self.team_b.name}")
+        return f"{label} [{self.map_name}]" if self.map_name is not None else label
 
 
 def make_round_robin(teams: Sequence[TeamSpec]) -> List[Fixture]:
@@ -135,6 +150,7 @@ class Tournament:
         mode: str = "bomb",
         site_policy: str = "all",
         team_separation: bool = False,
+        map_pool: Optional[Sequence[Scenario]] = None,
     ):
         if len(teams) < 2:
             raise ValueError("для турнира нужно минимум две команды")
@@ -144,12 +160,23 @@ class Tournament:
             raise ValueError(f"Неизвестный выбор точек: {site_policy}")
         if site_policy == "random" and mode != "bomb":
             raise ValueError("Случайная точка доступна только в режиме бомбы")
+        if map_pool is not None:
+            if not map_pool or len({scenario.name for scenario in map_pool}) != len(map_pool):
+                raise ValueError("Набор карт должен содержать уникальные карты")
+            for scenario in map_pool:
+                game_map = scenario.create_map(team_size)
+                if scenario.planted_bomb is not None and (mode != "bomb" or site_policy != "all"):
+                    raise ValueError("Заложенная бомба требует режим bomb и все активные точки")
+                if (mode in ("hostage", "vip") and
+                        not game_map.walkable_circle(*game_map.sites[0].pos, config.PLAYER_RADIUS)):
+                    raise ValueError(f"{scenario.name}: точка заложника или VIP недоступна")
         self.teams: List[TeamSpec] = list(teams)
         self.team_size = int(team_size)
         self.honest_info = bool(honest_info)
         self.mode = mode
         self.site_policy = site_policy
         self.team_separation = bool(team_separation)
+        self.map_pool = list(map_pool) if map_pool is not None else None
         self.seed = int(seed if seed is not None else int(time.time()) % 1_000_000)
         self.fixtures: List[Fixture] = make_round_robin(self.teams)
         self.index = 0
@@ -183,18 +210,113 @@ class Tournament:
             return
         fixture = self.fixtures[self.index]
         self.current = fixture
+        match_seed = self.seed + self.index * 7919
+        map_args = {}
+        if self.map_pool is not None:
+            try:
+                scenario = self._veto_map(fixture, match_seed)
+            except _MapVetoFailure as exc:
+                get_log().write(exc.team, "map_veto", exc.reason)
+                winner = 1 if exc.team == fixture.team_a.name else 0
+                fixture.result = MatchResult(
+                    team_names=(fixture.team_a.name, fixture.team_b.name), score=(0, 0),
+                    winner=winner, draw=False, rounds=0, seed=match_seed,
+                    forfeits={exc.team: [exc.reason]}, mode=self.mode,
+                    site_policy=self.site_policy, team_separation=self.team_separation,
+                )
+                self._apply_result(fixture)
+                self.match_finished = True
+                self.intermission = 1.2
+                self._rounds_done += 1
+                return
+            fixture.map_name, fixture.map_sha256 = scenario.name, scenario.digest
+            map_args["game_map"] = scenario.create_map(self.team_size)
+            if scenario.team_sizes is not None:
+                map_args["team_sizes"] = scenario.team_sizes
+            if scenario.planted_bomb is not None:
+                map_args["planted_bomb"] = scenario.planted_bomb
+            if scenario.loadouts is not None:
+                map_args["loadouts"] = scenario.loadouts
         self.match = Match(
             fixture.team_a,
             fixture.team_b,
             team_size=self.team_size,
-            seed=self.seed + self.index * 7919,
+            seed=match_seed,
             honest_info=self.honest_info,
             mode=self.mode,
             site_policy=self.site_policy,
             team_separation=self.team_separation,
+            **map_args,
         )
         self.match_finished = False
         self.intermission = 0.0
+
+    def _veto_map(self, fixture: Fixture, seed: int) -> Scenario:
+        if self.map_pool is None:
+            raise RuntimeError("Набор карт турнира не задан")
+        available = list(self.map_pool)
+        rng = random.Random(seed)
+        bundles = {}
+        specs = (fixture.team_a, fixture.team_b)
+        missing = object()
+        try:
+            turn = 0
+            while len(available) > 1:
+                index = turn % 2
+                spec = specs[index]
+                method = getattr(spec.bot_class, "map_veto", missing)
+                if method is missing:
+                    chosen = rng.choice(available).name
+                    source = "seeded"
+                else:
+                    if not callable(method):
+                        raise _MapVetoFailure(spec.name, "map_veto должен быть методом")
+                    if index not in bundles:
+                        bundle = instantiate_team(spec, self.team_size, seed + index * 101,
+                                                  captain_only=True)
+                        bundles[index] = bundle
+                        if bundle.errors:
+                            raise _MapVetoFailure(spec.name, "; ".join(bundle.errors))
+                    runner = bundles[index].runners[0]
+                    if runner.total_errors or runner.timeouts or runner.timed_out:
+                        raise _MapVetoFailure(spec.name, runner.last_error.splitlines()[0]
+                                              if runner.last_error else "таймаут")
+                    context = {
+                        "team": spec.name, "opponent": specs[1 - index].name,
+                        "seed": seed, "mode": self.mode, "site_policy": self.site_policy,
+                        "side": config.ATTACK if index == 0 else config.DEFENSE,
+                        "team_size": self.team_size,
+                        "available": [{"name": item.name, "sha256": item.digest}
+                                      for item in available],
+                        "bans": [dict(item) for item in fixture.veto_history],
+                    }
+                    try:
+                        chosen = runner.call("map_veto", context, timeout=config.BOT_SETUP_TIMEOUT)
+                    except BotTimeout:
+                        if not runner.timed_out:
+                            raise
+                        raise _MapVetoFailure(spec.name, runner.last_error or "таймаут map_veto()")
+                    if runner.total_errors or runner.timeouts or runner.timed_out:
+                        raise _MapVetoFailure(spec.name, runner.last_error.splitlines()[0]
+                                              if runner.last_error else "таймаут")
+                    if not isinstance(chosen, str) or not any(item.name == chosen for item in available):
+                        raise _MapVetoFailure(spec.name, f"map_veto(): недопустимая карта {chosen!r}")
+                    source = "bot"
+                fixture.veto_history.append({"team": spec.name, "map": chosen, "source": source})
+                available = [item for item in available if item.name != chosen]
+                turn += 1
+            return available[0]
+        except BotTimeout:
+            for index, bundle in bundles.items():
+                for runner in bundle.runners:
+                    if runner.timed_out:
+                        raise _MapVetoFailure(specs[index].name,
+                                              runner.last_error or "таймаут map_veto()")
+            raise
+        finally:
+            for bundle in bundles.values():
+                for runner in bundle.runners:
+                    runner.close()
 
     def _record_finish(self) -> None:
         if self.match is None or self.current is None or self.current.played:
@@ -369,6 +491,11 @@ class Tournament:
                 f"{result.score[0]}:{result.score[1]} {fixture.team_b.name} "
                 f"— {outcome} ({result.rounds} раундов, seed {result.seed})"
             )
+            for veto in fixture.veto_history:
+                source = "бот" if veto["source"] == "bot" else "seed"
+                lines.append(f"     {veto['team']} исключает {veto['map']} ({source})")
+            if fixture.map_name is not None:
+                lines.append(f"     Карта: {fixture.map_name} (SHA-256 {fixture.map_sha256})")
             for name, reasons in result.forfeits.items():
                 lines.append(f"     Техническое поражение {name}: {'; '.join(reasons)}")
         lines += [

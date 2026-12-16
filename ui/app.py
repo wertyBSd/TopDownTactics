@@ -17,6 +17,7 @@ from engine import config
 from engine.loader import TeamSpec, discover_bots
 from engine.match import Match
 from engine.sandbox import BotTimeout
+from engine.scenarios import Scenario
 from engine.tournament import Tournament
 from ui import renderer
 from ui.renderer import (
@@ -40,7 +41,8 @@ from ui.renderer import (
 
 class App:
     def __init__(self, honest_info: bool = True, mode: str = "bomb",
-                 site_policy: str = "all", team_separation: bool = False) -> None:
+                 site_policy: str = "all", team_separation: bool = False,
+                 map_pool: Optional[Sequence[Scenario]] = None) -> None:
         pygame.init()
         pygame.display.set_caption("Top-Down Tactics — Верона: боты против ботов")
         self.canvas = pygame.Surface((SCREEN_W, SCREEN_H))
@@ -53,6 +55,7 @@ class App:
         self.mode = mode
         self.site_policy = site_policy
         self.team_separation = bool(team_separation)
+        self.map_pool = list(map_pool) if map_pool is not None else None
         self.running = True
         self.fullscreen = False
         self.window_size = (SCREEN_W, SCREEN_H)
@@ -479,7 +482,8 @@ class App:
                                      team_size=self.team_size,
                                      honest_info=self.honest_info, mode=self.mode,
                                      site_policy=self.site_policy,
-                                     team_separation=self.team_separation)
+                                     team_separation=self.team_separation,
+                                     map_pool=self.map_pool)
         self.screen_name = "tournament"
         self.speed = 1
         self.paused = False
@@ -790,6 +794,7 @@ class App:
 
 
 def run_gui(honest_info: bool = True, mode: str = "bomb", site_policy: str = "all",
-            team_separation: bool = False) -> None:
+            team_separation: bool = False,
+            map_pool: Optional[Sequence[Scenario]] = None) -> None:
     App(honest_info=honest_info, mode=mode, site_policy=site_policy,
-        team_separation=team_separation).run()
+        team_separation=team_separation, map_pool=map_pool).run()

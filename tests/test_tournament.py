@@ -1,3 +1,6 @@
+import contextlib
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,8 +8,12 @@ from unittest import mock
 
 from engine import config
 from engine.match import MatchResult
+from engine.map import GameMap
+from engine.scenarios import benchmark_scenarios
+from engine.sandbox import BotRunner, BotTimeout
 from engine.tournament import Fixture, Standing, Tournament, make_round_robin
 from tests.helpers import IdleBot, make_spec
+import main
 
 
 def pair_key(a, b):
@@ -199,6 +206,177 @@ class TournamentRunTests(unittest.TestCase):
             tournament._finish_tournament()
             self.assertEqual(tournament.played_matches, played)
             tournament.close()
+
+
+class TournamentMapVetoTests(unittest.TestCase):
+    def setUp(self):
+        scenarios = {item.name: item for item in benchmark_scenarios()}
+        self.maps = [scenarios[name] for name in ("duel", "execute", "fake")]
+
+    def test_captains_alternate_and_selected_map_is_played(self):
+        calls = []
+        setups = []
+
+        class Captain(IdleBot):
+            def setup(self, info):
+                super().setup(info)
+                self.team_size = info["team_size"]
+                setups.append((info["team"], info["index"]))
+
+            def map_veto(self, context):
+                calls.append((self.info["team"], self.team_size, context))
+                return context["available"][0]["name"]
+
+        tournament = Tournament([make_spec("alpha", Captain), make_spec("beta", Captain)],
+                                team_size=3, seed=7, map_pool=self.maps)
+        self.addCleanup(tournament.close)
+        tournament._start_next()
+        fixture = tournament.current
+        self.assertEqual([(team, size) for team, size, _ in calls], [("alpha", 3), ("beta", 3)])
+        self.assertEqual(setups.count(("alpha", 0)), 2)
+        self.assertEqual(setups.count(("beta", 0)), 2)
+        self.assertEqual(len(setups), 8)
+        self.assertEqual([context["side"] for _, _, context in calls], ["attack", "defense"])
+        self.assertEqual([entry["map"] for entry in fixture.veto_history], ["duel", "execute"])
+        self.assertEqual(calls[1][2]["bans"][0]["team"], "alpha")
+        self.assertEqual(fixture.map_name, "fake")
+        self.assertEqual(fixture.map_sha256, self.maps[2].digest)
+        self.assertEqual(tournament.match.map.attack_spawns,
+                         list(self.maps[2].attack_spawns))
+        tournament.match._finish_round(config.ATTACK, "elimination")
+        tournament._record_finish()
+        text = tournament.protocol_text()
+        self.assertIn("alpha исключает duel (бот)", text)
+        self.assertIn("Карта: fake", text)
+        self.assertIn(self.maps[2].digest, text)
+
+    def test_legacy_bots_use_reproducible_seeded_veto(self):
+        runs = []
+        for _ in range(2):
+            tournament = Tournament([make_spec("alpha"), make_spec("beta")],
+                                    team_size=3, seed=42, map_pool=self.maps)
+            try:
+                tournament._start_next()
+                runs.append((tournament.current.map_name, tournament.current.veto_history))
+            finally:
+                tournament.close()
+        self.assertEqual(runs[0], runs[1])
+        self.assertTrue(all(entry["source"] == "seeded" for entry in runs[0][1]))
+
+    def test_invalid_veto_is_recorded_as_technical_loss(self):
+        class BadCaptain(IdleBot):
+            def map_veto(self, context):
+                return "missing"
+
+        tournament = Tournament([make_spec("alpha", BadCaptain), make_spec("beta")],
+                                team_size=3, seed=5, map_pool=self.maps)
+        self.addCleanup(tournament.close)
+        tournament._start_next()
+        self.assertIsNone(tournament.match)
+        self.assertTrue(tournament.match_finished)
+        self.assertEqual(tournament.current.result.winner, 1)
+        self.assertIn("недопустимая карта", tournament.current.result.forfeits["alpha"][0])
+        self.assertEqual(tournament.standings["beta"].points, 3)
+        self.assertIn("Техническое поражение alpha", tournament.protocol_text())
+
+    def test_non_callable_veto_is_not_treated_as_legacy(self):
+        class BadCaptain(IdleBot):
+            map_veto = None
+
+        tournament = Tournament([make_spec("alpha", BadCaptain), make_spec("beta")],
+                                team_size=3, seed=5, map_pool=self.maps)
+        self.addCleanup(tournament.close)
+        tournament._start_next()
+        self.assertIn("должен быть методом", tournament.current.result.forfeits["alpha"][0])
+
+    def test_setup_failure_during_veto_is_a_technical_loss(self):
+        class BadCaptain(IdleBot):
+            def setup(self, info):
+                raise ValueError("setup failed")
+
+            def map_veto(self, context):
+                return context["available"][0]["name"]
+
+        tournament = Tournament([make_spec("alpha", BadCaptain), make_spec("beta")],
+                                team_size=3, seed=5, map_pool=self.maps)
+        self.addCleanup(tournament.close)
+        tournament._start_next()
+        self.assertIn("setup failed", tournament.current.result.forfeits["alpha"][0])
+
+    def test_empty_and_duplicate_map_pools_are_rejected(self):
+        teams = [make_spec("alpha"), make_spec("beta")]
+        for maps in ([], [self.maps[0], self.maps[0]]):
+            with self.subTest(maps=maps), self.assertRaises(ValueError):
+                Tournament(teams, map_pool=maps)
+
+    def test_timeout_during_veto_is_a_technical_loss(self):
+        class Captain(IdleBot):
+            def map_veto(self, context):
+                return context["available"][0]["name"]
+
+        original = BotRunner.call
+
+        def late_timeout(runner, method, *args, **kwargs):
+            if method == "map_veto":
+                runner.timed_out = True
+                runner.last_error = "veto timeout"
+                raise BotTimeout()
+            return original(runner, method, *args, **kwargs)
+
+        tournament = Tournament([make_spec("alpha", Captain), make_spec("beta")],
+                                team_size=3, seed=5, map_pool=self.maps)
+        self.addCleanup(tournament.close)
+        with mock.patch.object(BotRunner, "call", late_timeout):
+            tournament._start_next()
+        self.assertEqual(tournament.current.result.winner, 1)
+        self.assertIn("veto timeout", tournament.current.result.forfeits["alpha"][0])
+
+    def test_veto_failure_does_not_stall_tournament(self):
+        class BadCaptain(IdleBot):
+            def map_veto(self, context):
+                raise ValueError("veto failed")
+
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(config, "REPORTS_DIR", Path(directory)):
+            tournament = Tournament([make_spec("alpha", BadCaptain), make_spec("beta")],
+                                    team_size=3, seed=5, map_pool=self.maps)
+            try:
+                tournament.run_instant()
+                self.assertTrue(tournament.finished)
+                self.assertEqual(tournament.played_matches, 1)
+                self.assertIn("veto failed", tournament.protocol_path.read_text(encoding="utf-8"))
+            finally:
+                tournament.close()
+
+    def test_cli_loads_map_pool_for_tournament_and_gui(self):
+        game_map = GameMap()
+        common = {
+            "tiles": game_map.tiles,
+            "attack_spawns": [list(pos) for pos in game_map.attack_spawns],
+            "defense_spawns": [list(pos) for pos in game_map.defense_spawns],
+            "sites": [{"name": site.name, "pos": list(site.pos), "radius": site.radius}
+                      for site in game_map.sites],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "maps.json"
+            path.write_text(json.dumps({"format_version": 1, "scenarios": [
+                {**common, "name": "one"}, {**common, "name": "two"},
+            ]}), encoding="utf-8")
+            specs = [make_spec("alpha"), make_spec("beta")]
+            with mock.patch.object(main, "discover_bots", return_value=specs), \
+                 mock.patch.object(config, "REPORTS_DIR", Path(directory)), \
+                 mock.patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.02,
+                                     ROUND_END_TIME=0.01, WINS_TO_WIN=1), \
+                 contextlib.redirect_stdout(io.StringIO()) as output, \
+                 contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main.main(["--tournament", "--tournament-maps", str(path),
+                                            "--seed", "5"]), 0)
+                self.assertIn("исключает", output.getvalue())
+                with mock.patch.object(main, "run_gui", return_value=0) as gui:
+                    self.assertEqual(main.main(["--tournament-maps", str(path)]), 0)
+                self.assertEqual([item.name for item in gui.call_args.kwargs["map_pool"]], ["one", "two"])
+                self.assertEqual(main.main(["--match", "alpha", "beta",
+                                            "--tournament-maps", str(path)]), 2)
 
 
 if __name__ == "__main__":

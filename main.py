@@ -191,7 +191,8 @@ def run_headless_tournament(specs: Sequence[TeamSpec], args: argparse.Namespace)
     started = time.perf_counter()
     tournament = Tournament(teams, team_size=args.size, seed=args.seed,
                             honest_info=not args.legacy_info, mode=args.mode,
-                            site_policy=args.site_policy, team_separation=args.team_separation)
+                            site_policy=args.site_policy, team_separation=args.team_separation,
+                            map_pool=args.map_pool)
     tournament.run_instant()
     elapsed = time.perf_counter() - started
     path = tournament.save_protocol()
@@ -247,14 +248,19 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
 def _benchmark_scenarios(args: argparse.Namespace) -> List[Scenario]:
     scenarios = (benchmark_scenarios() if args.bench_suite else
                  load_scenarios(Path(args.bench_scenarios)))
+    _validate_scenarios(scenarios, args.size, args.mode, args.site_policy)
+    return scenarios
+
+
+def _validate_scenarios(scenarios: Sequence[Scenario], size: int, mode: str,
+                        site_policy: str) -> None:
     for scenario in scenarios:
-        game_map = scenario.create_map(args.size)
-        if scenario.planted_bomb is not None and (args.mode != "bomb" or args.site_policy != "all"):
+        game_map = scenario.create_map(size)
+        if scenario.planted_bomb is not None and (mode != "bomb" or site_policy != "all"):
             raise ValueError("Заложенная бомба требует режим bomb и все активные точки")
-        if (args.mode in ("hostage", "vip") and
+        if (mode in ("hostage", "vip") and
                 not game_map.walkable_circle(*game_map.sites[0].pos, config.PLAYER_RADIUS)):
             raise ValueError(f"{scenario.name}: точка заложника или VIP недоступна")
-    return scenarios
 
 
 def run_headless_ladder(specs: Sequence[TeamSpec], args: argparse.Namespace) -> int:
@@ -294,14 +300,17 @@ def run_headless_ladder(specs: Sequence[TeamSpec], args: argparse.Namespace) -> 
 
 
 def run_gui(honest_info: bool = True, mode: str = "bomb", site_policy: str = "all",
-            team_separation: bool = False) -> int:
+            team_separation: bool = False, map_pool: Optional[Sequence[Scenario]] = None) -> int:
     try:
         from ui.app import run_gui as launch
     except ImportError as exc:  # pygame отсутствует
         print("Не удалось запустить интерфейс:", exc, file=sys.stderr)
         print("Установите pygame:  pip install pygame-ce", file=sys.stderr)
         return 2
-    if team_separation:
+    if map_pool is not None:
+        launch(honest_info=honest_info, mode=mode, site_policy=site_policy,
+               team_separation=team_separation, map_pool=map_pool)
+    elif team_separation:
         launch(honest_info=honest_info, mode=mode, site_policy=site_policy,
                team_separation=True)
     elif mode == "bomb" and site_policy == "all":
@@ -331,6 +340,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="воспроизвести JSONL-журнал и проверить наблюдения и итог")
     parser.add_argument("--tournament", action="store_true",
                         help="провести круговой турнир в консоли")
+    parser.add_argument("--tournament-maps", metavar="PATH",
+                        help="JSON-набор карт для выбора в турнире (также в GUI)")
     parser.add_argument("--bench", nargs=2, metavar=("TEAM_A", "TEAM_B"),
                         help="сравнить команды на нескольких seed с обеих сторон")
     parser.add_argument("--bench-ladder", nargs="+", metavar="TEAM",
@@ -364,7 +375,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.verify_trace:
         if (args.list_bots or args.match or args.tournament or args.bench or args.bench_ladder or
                 args.stuck_report is not None or args.trace is not None or
-                args.bench_scenarios or args.bench_suite or args.teams or args.seed is not None or
+                args.bench_scenarios or args.bench_suite or args.tournament_maps or
+                args.teams or args.seed is not None or
                 args.legacy_info or args.team_separation or args.mode != "bomb" or
                 args.site_policy != "all" or args.size != config.DEFAULT_TEAM_SIZE or
                 args.bench_seeds != 20):
@@ -393,9 +405,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.trace is not None and not args.match:
         print("--trace требует --match.", file=sys.stderr)
         return 2
+    if args.tournament_maps and (args.list_bots or args.match or args.bench or args.bench_ladder):
+        print("--tournament-maps доступен только для турнира или GUI.", file=sys.stderr)
+        return 2
     if args.site_policy == "random" and args.mode != "bomb":
         print("--site-policy random доступен только в режиме бомбы.", file=sys.stderr)
         return 2
+    args.map_pool = None
+    if args.tournament_maps:
+        try:
+            args.map_pool = load_scenarios(Path(args.tournament_maps))
+            size = args.size if args.tournament else config.MAX_TEAM_SIZE
+            _validate_scenarios(args.map_pool, size, args.mode, args.site_policy)
+        except (OSError, ValueError) as exc:
+            print(f"Ошибка набора карт: {exc}", file=sys.stderr)
+            return 2
     specs = discover_bots()
 
     if args.list_bots:
@@ -409,6 +433,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_headless_benchmark(specs, args)
     if args.bench_ladder:
         return run_headless_ladder(specs, args)
+    if args.map_pool is not None:
+        return run_gui(honest_info=not args.legacy_info, mode=args.mode,
+                       site_policy=args.site_policy, team_separation=args.team_separation,
+                       map_pool=args.map_pool)
     if args.team_separation:
         return run_gui(honest_info=not args.legacy_info, mode=args.mode,
                        site_policy=args.site_policy, team_separation=True)
