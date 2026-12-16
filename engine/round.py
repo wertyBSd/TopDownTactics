@@ -71,6 +71,7 @@ def plant_bomb(match, player: Player, site) -> None:
     bomb.state = "planted"
     bomb.carrier = None
     bomb.x, bomb.y = player.pos
+    bomb.level = player.level
     bomb.site = site.name
     bomb.timer = config.BOMB_TIMER
     bomb.defuse_progress = 0.0
@@ -112,7 +113,8 @@ def update_plant(match, player: Player, want: bool, dt: float) -> None:
         return
     from .geometry import v_dist
     site = next((item for item in match.active_sites
-                 if v_dist(player.pos, item.pos) <= item.radius), None)
+                 if v_dist(player.pos, item.pos) <= item.radius and
+                 (player.level == item.level or getattr(match, "_legacy_object_levels", False))), None)
     if site is None:
         player.plant_progress = 0.0
         player.is_planting = False
@@ -140,7 +142,8 @@ def update_defuse(match, player: Player, want: bool, dt: float) -> None:
         bomb.defuse_progress = 0.0
         return
     from .geometry import v_dist
-    if v_dist(player.pos, bomb.pos) > config.BOMB_DEFUSE_RADIUS:
+    if (v_dist(player.pos, bomb.pos) > config.BOMB_DEFUSE_RADIUS or
+            (player.level != bomb.level and not getattr(match, "_legacy_object_levels", False))):
         player.defuse_progress = 0.0
         player.is_defusing = False
         bomb.defuse_progress = 0.0
@@ -178,6 +181,8 @@ def resolve_winner(match, state: RoundState) -> Optional[Tuple[str, str]]:
         from .geometry import v_dist
         destination = match.map.sites[0].pos
         if (v_dist(vip.pos, destination) <= config.VIP_EXTRACT_RADIUS and
+                (vip.level == match.map.sites[0].level or
+                 getattr(match, "_legacy_object_levels", False)) and
                 match.map.los_clear(vip.pos, destination)):
             return config.ATTACK, "vip_extracted"
         if not any(p.alive and p.side == config.DEFENSE for p in match.players):

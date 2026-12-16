@@ -1,8 +1,9 @@
 import unittest
 
 from engine import bot_api, combat, config, physics
+from engine import round as round_rules
 from engine.entities import FireZone
-from engine.map import Door, GameMap, Ladder
+from engine.map import Door, GameMap, Ladder, Site
 from engine.match import Match
 from tests.helpers import make_spec, put
 
@@ -177,6 +178,69 @@ class ElevationMovementTests(unittest.TestCase):
                                          self.player.pid, self.player.side))
         combat.update_grenades(self.match, config.TICK_DT)
         self.assertLess(enemy.hp, before)
+
+    def test_bomb_pickup_plant_and_defuse_require_matching_floor(self):
+        attacker = self.player
+        defender = self.match.teams[1].players[0]
+        put(attacker, 272, 112)
+        put(defender, 272, 112)
+        attacker.level = 1
+        self.match.drop_bomb(attacker)
+        attacker.level = 0
+        self.match._pickup_bomb()
+        self.assertEqual(self.match.bomb.state, "dropped")
+        attacker.level = 1
+        self.match._pickup_bomb()
+        self.assertTrue(attacker.has_bomb)
+        self.match.active_sites = [Site("A", 272, 112, 40, 1)]
+        attacker.level = 0
+        round_rules.update_plant(self.match, attacker, True, 1)
+        self.assertEqual(attacker.plant_progress, 0)
+        attacker.level = 1
+        round_rules.update_plant(self.match, attacker, True, config.PLANT_TIME)
+        self.assertEqual(self.match.bomb.level, 1)
+        round_rules.update_defuse(self.match, defender, True, 1)
+        self.assertEqual(self.match.bomb.defuse_progress, 0)
+        defender.level = 1
+        round_rules.update_defuse(self.match, defender, True, 1)
+        self.assertGreater(self.match.bomb.defuse_progress, 0)
+        state = self.match.state_builder.build(defender)
+        self.assertEqual(state["bomb"]["level"], 1)
+
+    def test_hostage_pickup_and_rescue_require_matching_floor(self):
+        game_map = elevation_map()
+        for row in (18, 19):
+            for column in (1, 2):
+                game_map.levels[row][column] = 1
+        game_map.sites = [Site("A", 272, 112, 40, 1)]
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                      game_map=game_map, mode="hostage")
+        self.addCleanup(match.close)
+        defender = match.teams[1].players[0]
+        put(defender, 272, 112)
+        self.assertFalse(match._pickup_hostage(defender))
+        defender.level = 1
+        self.assertTrue(match._pickup_hostage(defender))
+        self.assertEqual(match.state_builder.build(defender)["hostage"]["level"], 1)
+        put(defender, *game_map.defense_spawns[0])
+        match._update_hostage()
+        self.assertFalse(match.hostage.rescued)
+        defender.level = 0
+        match._update_hostage()
+        self.assertTrue(match.hostage.rescued)
+
+    def test_vip_extraction_requires_site_floor(self):
+        game_map = elevation_map()
+        game_map.sites = [Site("A", 272, 112, 40, 1)]
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                      game_map=game_map, mode="vip")
+        self.addCleanup(match.close)
+        vip = match.player_by_id(match.vip_id)
+        put(vip, 272, 112)
+        self.assertIsNone(round_rules.resolve_winner(match, match.round_state))
+        vip.level = 1
+        self.assertEqual(round_rules.resolve_winner(match, match.round_state),
+                         (config.ATTACK, "vip_extracted"))
 
     def test_spawn_uses_surface_level_and_rejects_height_boundary(self):
         game_map = elevation_map()

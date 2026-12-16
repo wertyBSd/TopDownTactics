@@ -9,7 +9,7 @@ from unittest.mock import patch
 import main
 from engine import config
 from engine.loader import discover_bots
-from engine.map import GameMap, Ladder
+from engine.map import GameMap, Ladder, Site
 from engine.match import Match
 from engine.replay import verify_replay
 from engine.sandbox import BotRunner, BotTimeout
@@ -29,11 +29,35 @@ def legacy_observations(entries):
                 player.pop("level", None)
             for item in state["ground_weapons"]:
                 item.pop("level", None)
+            for site in state["sites"]:
+                site.pop("level", None)
+            state["bomb"].pop("level", None)
+            if state["hostage"] is not None:
+                state["hostage"].pop("level", None)
         if entry["type"] == "world":
             for signature in entry["state"]["door_signatures"].values():
                 del signature[2:]
             for item in entry["state"]["dropped_weapons"]:
                 item.pop("level", None)
+            entry["state"]["bomb"].pop("level", None)
+            if entry["state"]["hostage"] is not None:
+                entry["state"]["hostage"].pop("level", None)
+
+
+def legacy_object_levels(entries):
+    for entry in entries:
+        state = entry.get("state") if entry["type"] == "call" else (
+            entry.get("state_after") if entry["type"] == "return" else None)
+        if state is not None:
+            for site in state["sites"]:
+                site.pop("level", None)
+            state["bomb"].pop("level", None)
+            if state["hostage"] is not None:
+                state["hostage"].pop("level", None)
+        if entry["type"] == "world":
+            entry["state"]["bomb"].pop("level", None)
+            if entry["state"]["hostage"] is not None:
+                entry["state"]["hostage"].pop("level", None)
 
 
 class TraceTests(unittest.TestCase):
@@ -301,6 +325,7 @@ class TraceTests(unittest.TestCase):
                     match.close()
             entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
             entries[0]["world_snapshots"] = 5
+            legacy_object_levels(entries)
             found = False
             for entry in entries:
                 if entry["type"] == "world":
@@ -309,6 +334,38 @@ class TraceTests(unittest.TestCase):
                         item.pop("level")
             self.assertTrue(found)
             path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
+
+    def test_trace_replays_bomb_on_upper_floor(self):
+        class Planter(IdleBot):
+            def update(self, state):
+                return {"plant": True}
+
+        levels = [[0] * 40 for _ in range(24)]
+        levels[3][8] = 1
+        game_map = GameMap(levels=levels, attack_spawns=[(272, 112)], attack_spawn_levels=[1],
+                           defense_spawns=[(57.6, 611.2)],
+                           sites=[Site("A", 272, 112, 40, 1)])
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2,
+                            PLANT_TIME=0.03, BOMB_TIMER=0.1, WINS_TO_WIN=1):
+            path = Path(directory) / "trace.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                trace = TraceWriter(stream)
+                match = Match(make_spec("alpha", Planter), make_spec("beta"), team_size=1,
+                              seed=12, game_map=game_map, trace=trace)
+                try:
+                    result = match.run_to_end()
+                    trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+                finally:
+                    match.close()
+            entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            self.assertTrue(any(event["type"] == "world" and
+                                event["state"]["bomb"]["state"] == "planted" and
+                                event["state"]["bomb"]["level"] == 1 for event in entries))
+            self.assertTrue(any(event["type"] == "world" and
+                                any("visible_to" in item for item in event["state"]["events"])
+                                for event in entries))
             self.assertEqual(verify_replay(path)["score"], list(result.score))
 
 

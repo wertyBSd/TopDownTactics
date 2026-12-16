@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import TextIO
 
 
-def world_snapshot(match, version: int = 6) -> dict:
+def world_snapshot(match, version: int = 7) -> dict:
     """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
     players = []
     for player in match.players:
@@ -42,7 +42,10 @@ def world_snapshot(match, version: int = 6) -> dict:
         "dropped_weapons": [asdict(item) for item in match.dropped_weapons],
         "tracers": match.tracers, "impacts": match.impacts, "blasts": match.blasts,
         "sounds": match.sounds, "chat": match.chat, "radio": match.radio,
-        "events": match.events, "killfeed": match.killfeed,
+        "events": [
+            {**event, "visible_to": sorted(event["visible_to"])}
+            if "visible_to" in event else dict(event) for event in match.events
+        ], "killfeed": match.killfeed,
         "weapon_seq": match.weapon_seq, "sound_seq": match.sound_seq,
         "radio_seq": match.radio_seq, "sides_swapped": match.sides_swapped,
         "finished": match.finished, "winner": match.winner, "draw": match.is_draw,
@@ -58,6 +61,10 @@ def world_snapshot(match, version: int = 6) -> dict:
     if version < 6:
         for item in snapshot["dropped_weapons"]:
             item.pop("level")
+    if version < 7:
+        snapshot["bomb"].pop("level")
+        if snapshot["hostage"] is not None:
+            snapshot["hostage"].pop("level")
     return snapshot
 
 

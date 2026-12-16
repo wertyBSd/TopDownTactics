@@ -116,9 +116,11 @@ class Scenario:
             defense_spawn_levels=(list(self.defense_spawn_levels)
                                   if self.defense_spawn_levels is not None else None),
         )
-        if self.planted_bomb is not None and not game_map.walkable_circle(
-                *self.planted_bomb.pos, config.PLAYER_RADIUS):
-            raise ValueError(f"{self.name}: позиция бомбы недоступна")
+        if self.planted_bomb is not None:
+            site = game_map.site_by_name(self.planted_bomb.site)
+            if site is None or not game_map.walkable_circle(
+                    *self.planted_bomb.pos, config.PLAYER_RADIUS, site.level):
+                raise ValueError(f"{self.name}: позиция бомбы недоступна")
         return game_map
 
 
@@ -177,9 +179,12 @@ def _parse_scenario(raw: Any) -> Scenario:
             raise ValueError(f"{name}: некорректная точка")
         x, y = _point(item.get("pos"), f"{name}: точка {item['name']}")
         radius = _number(item.get("radius"), f"{name}: радиус точки {item['name']}")
+        level = item.get("level", 0)
         if radius <= 0:
             raise ValueError(f"{name}: радиус точки должен быть положительным")
-        sites.append(Site(item["name"], x, y, radius))
+        if type(level) is not int or level not in (0, 1):
+            raise ValueError(f"{name}: уровень точки должен быть 0 или 1")
+        sites.append(Site(item["name"], x, y, radius, level))
     names = {site.name for site in sites}
     if not {"A", "B"}.issubset(names) or len(names) != len(sites):
         raise ValueError(f"{name}: нужны уникальные точки, включая A и B")

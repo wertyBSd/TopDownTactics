@@ -55,6 +55,7 @@ class Site:
     x: float
     y: float
     radius: float
+    level: int = 0
 
     @property
     def pos(self) -> Vec:
@@ -288,6 +289,11 @@ class GameMap:
         self.static_walls = merge_tiles(self.tiles, SOLID) + merge_tiles(self.tiles, PENETRABLE)
         self._refresh_doors()
         self._validate_spawns()
+        for site in self.sites:
+            if (type(site.level) is not int or site.level not in (0, 1) or
+                    (site.level == 1 and not self.walkable_circle(
+                        *site.pos, config.PLAYER_RADIUS, site.level))):
+                raise ValueError(f"Некорректный уровень точки: {site.name}")
         ladder_ids = set()
         for ladder in self.ladders:
             if (not isinstance(ladder.id, str) or not ladder.id.strip() or ladder.id in ladder_ids or

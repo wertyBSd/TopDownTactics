@@ -83,7 +83,8 @@ class StateBuilder:
             for w in game_map.static_walls
         ]
         sites = [
-            {"name": s.name, "pos": (s.x, s.y), "radius": s.radius}
+            {"name": s.name, "pos": (s.x, s.y), "radius": s.radius,
+             **({"level": s.level} if not getattr(match, "_legacy_object_levels", False) else {})}
             for s in game_map.sites
         ]
         shop = {"armor": config.ARMOR_PRICE, "helmet": config.HELMET_PRICE,
@@ -322,6 +323,8 @@ class StateBuilder:
                 "carrier_id": hostage.carrier if visible else None,
                 "rescued": hostage.rescued,
             }
+            if not getattr(match, "_legacy_object_levels", False):
+                state["hostage"]["level"] = hostage.level if visible else None
         my_team = match.teams[player.team_index]
         enemy_team = match.teams[1 - player.team_index]
 
@@ -688,6 +691,15 @@ class StateBuilder:
             "planted_by": planted_by,
             "defused_by": defused_by,
         })
+        if not getattr(match, "_legacy_object_levels", False):
+            level = None
+            if bomb_pos is not None:
+                if bomb.state == "carried" and carrier_id is not None:
+                    carrier = match.player_by_id(carrier_id)
+                    level = carrier.level if carrier is not None else None
+                elif bomb.state in ("planted", "dropped"):
+                    level = bomb.level
+            bomb_info["level"] = level
         if knowledge is not None:
             bomb_info["knowledge"] = knowledge
         else:

@@ -196,6 +196,7 @@ class Hostage:
     y: float
     carrier: Optional[int] = None
     rescued: bool = False
+    level: int = 0
 
     @property
     def pos(self) -> Tuple[float, float]:
@@ -218,6 +219,7 @@ class Bomb:
     defused_by: Optional[int] = None
     defused_by_name: Optional[str] = None
     explode_tick: int = 0
+    level: int = 0
 
     @property
     def pos(self) -> Tuple[float, float]:
@@ -227,10 +229,12 @@ class Bomb:
     def planted(self) -> bool:
         return self.state == "planted"
 
-    def reset(self, carrier: Optional[int], pos: Tuple[float, float] = (0.0, 0.0)) -> None:
+    def reset(self, carrier: Optional[int], pos: Tuple[float, float] = (0.0, 0.0),
+              level: int = 0) -> None:
         self.state = "carried" if carrier is not None else "dropped"
         self.carrier = carrier
         self.x, self.y = pos
+        self.level = level
         self.site = None
         self.timer = config.BOMB_TIMER
         self.defuse_progress = 0.0

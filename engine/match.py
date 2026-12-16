@@ -143,10 +143,11 @@ class Match:
             site = self.map.site_by_name(planted_bomb.site)
             if (site is None or not 0 < planted_bomb.timer <= config.BOMB_TIMER or
                     v_dist(planted_bomb.pos, site.pos) > site.radius or
-                    not self.map.walkable_circle(*planted_bomb.pos, config.PLAYER_RADIUS)):
+                    not self.map.walkable_circle(*planted_bomb.pos, config.PLAYER_RADIUS, site.level)):
                 raise ValueError("Некорректная исходная позиция или таймер бомбы")
         if mode in ("hostage", "vip") and (not self.map.sites or
-                not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS)):
+                not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS,
+                                             self.map.sites[0].level)):
             raise ValueError("Точка заложника или эвакуации VIP недоступна")
         self.team_size = int(team_size)
         self.team_sizes = team_sizes if team_sizes is not None else (self.team_size, self.team_size)
@@ -236,7 +237,7 @@ class Match:
         self._defusing_this_tick = False
         if self.trace is not None:
             self.trace.write(
-                "header", format_version=1, world_snapshots=6, seed=self.seed,
+                "header", format_version=1, world_snapshots=7, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -488,20 +489,25 @@ class Match:
         for player in self.players:
             player.has_bomb = False
         if self.mode in ("hostage", "vip"):
-            if not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS):
+            if not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS,
+                                            self.map.sites[0].level):
                 raise ValueError("Точка заложника или VIP недоступна после сброса карты")
-            self.hostage = Hostage(*self.map.sites[0].pos) if self.mode == "hostage" else None
+            self.hostage = (Hostage(*self.map.sites[0].pos, level=self.map.sites[0].level)
+                            if self.mode == "hostage" else None)
             self.vip_id = carrier.pid if self.mode == "vip" and carrier is not None else None
             self.bomb.reset(None)
             self.bomb.state = "inactive"
         elif self.planted_bomb is not None:
-            self.bomb.reset(None, self.planted_bomb.pos)
+            site = self.map.site_by_name(self.planted_bomb.site)
+            if site is None:
+                raise ValueError("Неизвестная точка заложенной бомбы")
+            self.bomb.reset(None, self.planted_bomb.pos, site.level)
             self.bomb.state = "planted"
             self.bomb.site = self.planted_bomb.site
             self.bomb.timer = self.planted_bomb.timer
         elif carrier is not None:
             carrier.has_bomb = True
-            self.bomb.reset(carrier.pid, carrier.pos)
+            self.bomb.reset(carrier.pid, carrier.pos, carrier.level)
         else:
             self.bomb.reset(None, (self.map.width / 2, self.map.height / 2))
 
@@ -944,11 +950,13 @@ class Match:
         hostage = self.hostage
         if (self.mode != "hostage" or hostage is None or hostage.rescued or
                 hostage.carrier is not None or player.side != config.DEFENSE or
+                (player.level != hostage.level and not getattr(self, "_legacy_object_levels", False)) or
                 not player.alive or v_dist(player.pos, hostage.pos) > config.HOSTAGE_INTERACT_RADIUS or
                 not self.map.los_clear(player.pos, hostage.pos, self.smokes)):
             return False
         hostage.carrier = player.pid
         hostage.x, hostage.y = player.pos
+        hostage.level = player.level
         return True
 
     def _update_hostage(self) -> None:
@@ -959,9 +967,12 @@ class Match:
         if carrier is None:
             raise RuntimeError("Не найден сопровождающий заложника")
         hostage.x, hostage.y = carrier.pos
+        hostage.level = carrier.level
         if not carrier.alive:
             hostage.carrier = None
         elif (v_dist(carrier.pos, self.map.defense_spawns[0]) <= config.HOSTAGE_RESCUE_RADIUS
+              and (carrier.level == self.map.spawn_levels_for(config.DEFENSE)[0] or
+                   getattr(self, "_legacy_object_levels", False))
               and self.map.los_clear(carrier.pos, self.map.defense_spawns[0])):
             hostage.rescued = True
 
@@ -1032,6 +1043,7 @@ class Match:
         self.bomb.state = "dropped"
         self.bomb.carrier = None
         self.bomb.x, self.bomb.y = player.pos
+        self.bomb.level = player.level
         self.bomb.site = None
         self.bomb.timer = config.BOMB_TIMER
         self.bomb.defuse_progress = 0.0
@@ -1043,6 +1055,8 @@ class Match:
             return
         for player in self.players:
             if not player.alive or player.side != config.ATTACK:
+                continue
+            if player.level != self.bomb.level and not getattr(self, "_legacy_object_levels", False):
                 continue
             if v_dist(player.pos, self.bomb.pos) <= config.BOMB_PICKUP_RADIUS:
                 self.bomb.state = "carried"
