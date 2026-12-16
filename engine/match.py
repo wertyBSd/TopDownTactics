@@ -237,7 +237,7 @@ class Match:
         self._defusing_this_tick = False
         if self.trace is not None:
             self.trace.write(
-                "header", format_version=1, world_snapshots=7, seed=self.seed,
+                "header", format_version=1, world_snapshots=8, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -269,7 +269,8 @@ class Match:
                     "defense_spawn_levels": self.map.spawn_levels_for(config.DEFENSE),
                     "sites": [asdict(site) for site in self.map.sites],
                     "doors": [{"id": door.id, "c": door.c, "r": door.r,
-                               "state": door.initial_state, "kind": door.kind}
+                               "state": door.initial_state, "kind": door.kind,
+                               "level": door.level}
                               for door in self.map.doors],
                     "covers": [{"id": cover.id, "c": cover.c, "r": cover.r,
                                 "material": cover.material} for cover in self.map.covers],
@@ -980,7 +981,8 @@ class Match:
         if not isinstance(door_id, str):
             return False
         door = next((item for item in self.map.doors if item.id == door_id), None)
-        if door is None or v_dist(player.pos, door.pos) > config.DOOR_INTERACT_RADIUS:
+        if (door is None or v_dist(player.pos, door.pos) > config.DOOR_INTERACT_RADIUS or
+                (player.level != door.level and not getattr(self, "_legacy_door_levels", False))):
             return False
         if not self.map.los_clear(player.pos, door.pos, (), ignored_door=door):
             return False

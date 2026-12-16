@@ -89,6 +89,18 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.load_set(directory, [raw])
 
+    def test_scenario_validates_door_level(self):
+        raw = self.scenario_data()
+        raw["levels"] = [[0] * 40 for _ in range(24)]
+        raw["levels"][3][8] = 1
+        raw["doors"] = [{"id": "upper", "cell": [8, 3], "level": 1}]
+        with tempfile.TemporaryDirectory() as directory:
+            game_map = self.load_set(directory, [raw])[0].create_map(3)
+            self.assertEqual(game_map.doors[0].level, 1)
+            raw["doors"][0]["cell"] = [7, 3]
+            with self.assertRaises(ValueError):
+                self.load_set(directory, [raw])
+
     def test_seed_schedule_sides_and_summary(self):
         created = []
 

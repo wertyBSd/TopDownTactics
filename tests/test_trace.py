@@ -34,6 +34,8 @@ def legacy_observations(entries):
             state["bomb"].pop("level", None)
             if state["hostage"] is not None:
                 state["hostage"].pop("level", None)
+            for door in state["doors"]:
+                door.pop("level", None)
         if entry["type"] == "world":
             for signature in entry["state"]["door_signatures"].values():
                 del signature[2:]
@@ -42,6 +44,8 @@ def legacy_observations(entries):
             entry["state"]["bomb"].pop("level", None)
             if entry["state"]["hostage"] is not None:
                 entry["state"]["hostage"].pop("level", None)
+            for door in entry["state"]["doors"]:
+                door.pop("level", None)
 
 
 def legacy_object_levels(entries):
@@ -54,10 +58,14 @@ def legacy_object_levels(entries):
             state["bomb"].pop("level", None)
             if state["hostage"] is not None:
                 state["hostage"].pop("level", None)
+            for door in state["doors"]:
+                door.pop("level", None)
         if entry["type"] == "world":
             entry["state"]["bomb"].pop("level", None)
             if entry["state"]["hostage"] is not None:
                 entry["state"]["hostage"].pop("level", None)
+            for door in entry["state"]["doors"]:
+                door.pop("level", None)
 
 
 class TraceTests(unittest.TestCase):
@@ -366,6 +374,35 @@ class TraceTests(unittest.TestCase):
             self.assertTrue(any(event["type"] == "world" and
                                 any("visible_to" in item for item in event["state"]["events"])
                                 for event in entries))
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
+
+    def test_trace_replays_pre_door_level_observations(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.05, WINS_TO_WIN=1):
+            path = Path(directory) / "trace.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                trace = TraceWriter(stream)
+                match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                              seed=12, honest_info=False, trace=trace)
+                try:
+                    result = match.run_to_end()
+                    trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+                finally:
+                    match.close()
+            entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            entries[0]["world_snapshots"] = 7
+            for entry in entries:
+                if entry["type"] == "world":
+                    doors = entry["state"]["doors"]
+                elif entry["type"] in ("call", "return"):
+                    state = entry["state"] if entry["type"] == "call" else entry["state_after"]
+                    doors = state["doors"]
+                else:
+                    continue
+                for door in doors:
+                    door.pop("level")
+            path.write_text("".join(json.dumps(entry) + "\n" for entry in entries),
+                            encoding="utf-8")
             self.assertEqual(verify_replay(path)["score"], list(result.score))
 
 

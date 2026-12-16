@@ -84,6 +84,7 @@ class Door:
     r: int
     state: str = "open"
     kind: str = "door"
+    level: int = 0
     initial_state: str = field(init=False)
     health: float = field(default=config.DOOR_HEALTH, init=False)
 
@@ -95,6 +96,8 @@ class Door:
             raise ValueError(f"Некорректное состояние двери: {self.state}")
         if self.kind not in ("door", "window"):
             raise ValueError(f"Некорректный тип объекта: {self.kind}")
+        if type(self.level) is not int or self.level not in (0, 1):
+            raise ValueError(f"Некорректный уровень двери: {self.level}")
         self.initial_state = self.state
         self.health = self.max_health
 
@@ -286,6 +289,8 @@ class GameMap:
                 raise ValueError(f"Некорректный динамический объект: {item.id}")
             ids.add(item.id)
             cells.add(cell)
+            if isinstance(item, Door) and item.level == 1 and self.levels[item.r][item.c] != 1:
+                raise ValueError(f"Для двери нет верхней площадки: {item.id}")
         self.static_walls = merge_tiles(self.tiles, SOLID) + merge_tiles(self.tiles, PENETRABLE)
         self._refresh_doors()
         self._validate_spawns()

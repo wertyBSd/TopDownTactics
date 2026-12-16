@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import TextIO
 
 
-def world_snapshot(match, version: int = 7) -> dict:
+def world_snapshot(match, version: int = 8) -> dict:
     """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
     players = []
     for player in match.players:
@@ -65,6 +65,9 @@ def world_snapshot(match, version: int = 7) -> dict:
         snapshot["bomb"].pop("level")
         if snapshot["hostage"] is not None:
             snapshot["hostage"].pop("level")
+    if version < 8:
+        for door in snapshot["doors"]:
+            door.pop("level")
     return snapshot
 
 

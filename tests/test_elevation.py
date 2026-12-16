@@ -77,6 +77,19 @@ class ElevationMovementTests(unittest.TestCase):
         self.assertFalse(self.match._climb_ladder(self.player, "stairs"))
         self.assertEqual(self.player.level, 0)
 
+    def test_door_interaction_requires_its_level(self):
+        game_map = elevation_map(with_door=True)
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1, game_map=game_map,
+                      honest_info=False)
+        self.addCleanup(match.close)
+        player = match.players[0]
+        put(player, 272, 112)
+        player.level = 1
+        self.assertFalse(match._act_on_door(player, "landing", "breach"))
+        self.assertEqual(match.state_builder.build(player)["doors"][0]["level"], 0)
+        player.level = 0
+        self.assertTrue(match._act_on_door(player, "landing", "breach"))
+
     def test_observation_tracks_level_without_blocking_visibility(self):
         state = self.match.state_builder.build(self.player)
         initial_revision = state["map_revision"]

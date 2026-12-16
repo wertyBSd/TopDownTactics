@@ -186,7 +186,9 @@ class StateBuilder:
                 if door.id not in observed:
                     continue
                 status = observed[door.id]
-                doors.append({"id": door.id, "pos": door.pos, "state": status, "kind": door.kind})
+                doors.append({"id": door.id, "pos": door.pos, "state": status, "kind": door.kind,
+                              **({"level": door.level}
+                                 if not getattr(self.match, "_legacy_door_levels", False) else {})})
                 if status == "closed":
                     nav[door.r][door.c] = 0
                     x, y, w, h = door.rect

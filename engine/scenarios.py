@@ -39,6 +39,7 @@ class ScenarioDoor:
     r: int
     state: str
     kind: str = "door"
+    level: int = 0
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,8 @@ class Scenario:
             sites=list(self.sites),
             attack_spawns=list(self.attack_spawns),
             defense_spawns=list(self.defense_spawns),
-            doors=[Door(door.id, door.c, door.r, door.state, door.kind) for door in self.doors],
+            doors=[Door(door.id, door.c, door.r, door.state, door.kind, door.level)
+                   for door in self.doors],
             covers=[Cover(cover.id, cover.c, cover.r, cover.material) for cover in self.covers],
             levels=[list(row) for row in self.levels] if self.levels is not None
                    else [[0] * COLS for _ in range(ROWS)],
@@ -199,12 +201,14 @@ def _parse_scenario(raw: Any) -> Scenario:
         cell = entry.get("cell")
         status = entry.get("state", "open")
         kind = entry.get("kind", "door")
+        level = entry.get("level", 0)
         if (not isinstance(door_id, str) or not door_id.strip() or
                 not isinstance(cell, list) or len(cell) != 2 or
                 any(type(coordinate) is not int for coordinate in cell) or
-                status not in ("open", "closed") or kind not in ("door", "window")):
+                status not in ("open", "closed") or kind not in ("door", "window") or
+                type(level) is not int or level not in (0, 1)):
             raise ValueError(f"{name}: некорректное описание двери")
-        doors.append(ScenarioDoor(door_id, cell[0], cell[1], status, kind))
+        doors.append(ScenarioDoor(door_id, cell[0], cell[1], status, kind, level))
     raw_covers = raw.get("covers", [])
     if not isinstance(raw_covers, list):
         raise ValueError(f"{name}: covers должен быть списком")
