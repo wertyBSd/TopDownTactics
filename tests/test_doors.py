@@ -1,0 +1,146 @@
+import math
+import unittest
+from unittest.mock import patch
+
+from engine import bot_api, combat, config
+from engine.map import Door, GameMap, TILE
+from tests.helpers import make_match, player, put
+from ui.renderer import ray_end
+
+
+class DoorTests(unittest.TestCase):
+    def setUp(self):
+        self.match = make_match()
+        self.addCleanup(self.match.close)
+        self.actor = player(self.match, 0)
+        self.other = player(self.match, 1)
+        self.door = next(door for door in self.match.map.doors if door.id == "long")
+        put(self.actor, 650, 80, 0)
+        put(self.other, 736, 80, math.pi)
+
+    def test_door_changes_collision_vision_bullets_and_navigation(self):
+        game_map = self.match.map
+        self.assertTrue(game_map.los_clear(self.actor.pos, self.other.pos))
+        self.assertTrue(game_map.walkable_circle(*self.door.pos))
+        self.assertTrue(self.match._act_on_door(self.actor, "long", "close_door"))
+        self.assertFalse(game_map.los_clear(self.actor.pos, self.other.pos))
+        self.assertFalse(game_map.walkable_circle(*self.door.pos))
+        self.assertEqual(game_map.nav_grid()[self.door.r][self.door.c], 0)
+        self.assertEqual(game_map.tile_at(*self.door.pos), 1)
+        self.assertEqual(ray_end(game_map, *self.actor.pos, 0, 100), (21 * TILE, 80))
+        self.assertEqual(game_map.first_wall(self.actor.pos, self.other.pos)[1].rect,
+                         self.door.rect)
+        with patch.object(self.match.rng, "uniform", return_value=0):
+            combat.fire_weapon(self.match, self.actor)
+        self.assertEqual(self.other.hp, 100)
+        self.assertTrue(self.match._act_on_door(self.actor, "long", "open_door"))
+        self.assertTrue(game_map.los_clear(self.actor.pos, self.other.pos))
+        self.assertEqual(game_map.nav_grid()[self.door.r][self.door.c], 1)
+        self.actor.fire_timer = 0
+        with patch.object(self.match.rng, "uniform", return_value=0):
+            combat.fire_weapon(self.match, self.actor)
+        self.assertLess(self.other.hp, 100)
+
+    def test_closed_door_cannot_trap_player_and_breach_is_permanent_for_round(self):
+        put(self.other, *self.door.pos)
+        self.assertFalse(self.match._act_on_door(self.actor, "long", "close_door"))
+        self.assertEqual(self.door.state, "open")
+        put(self.other, 736, 80)
+        self.assertTrue(self.match._act_on_door(self.actor, "long", "close_door"))
+        self.assertTrue(self.match._act_on_door(self.actor, "long", "breach"))
+        self.assertEqual(self.door.state, "broken")
+        self.assertFalse(self.match._act_on_door(self.actor, "long", "close_door"))
+        self.assertEqual([sound["kind"] for sound in self.match.sounds], ["door", "breach"])
+        self.match._start_round(2)
+        self.assertEqual(self.door.state, "open")
+
+    def test_visibility_and_geometry_keep_stale_personal_knowledge(self):
+        put(self.actor, 688, 145, -math.pi / 2)
+        state = self.match.state_builder.build(self.actor)
+        self.assertEqual(state["doors"][0]["state"], "open")
+        revision = state["map_revision"]
+        self.actor.angle = math.pi / 2
+        self.assertTrue(self.match._act_on_door(self.other, "long", "close_door"))
+        state = self.match.state_builder.build(self.actor)
+        self.assertEqual(state["doors"][0]["state"], "open")
+        self.assertEqual(state["nav"][self.door.r][self.door.c], 1)
+        self.assertEqual(state["map_revision"], revision)
+        self.actor.angle = -math.pi / 2
+        state = self.match.state_builder.build(self.actor)
+        self.assertEqual(state["doors"][0]["state"], "closed")
+        self.assertEqual(state["nav"][self.door.r][self.door.c], 0)
+        self.assertGreater(state["map_revision"], revision)
+        self.actor.angle = math.pi / 2
+        self.assertTrue(self.match._act_on_door(self.other, "long", "open_door"))
+        self.assertEqual(self.match.state_builder.build(self.actor)["doors"][0]["state"], "closed")
+        self.match.honest_info = False
+        self.assertEqual(self.match.state_builder.build(self.actor)["doors"][0]["state"], "open")
+
+    def test_unseen_door_does_not_leak_through_nav_or_walls(self):
+        self.actor.blind = 1
+        self.assertTrue(self.match._act_on_door(self.other, "long", "close_door"))
+        state = self.match.state_builder.build(self.actor)
+        self.assertEqual(state["doors"], [])
+        self.assertEqual(state["nav"][self.door.r][self.door.c], 1)
+        self.assertFalse(any((w["x"], w["y"], w["w"], w["h"]) == self.door.rect
+                             for w in state["walls"]))
+
+    def test_teammate_door_knowledge_is_not_shared(self):
+        match = make_match(team_size=2)
+        self.addCleanup(match.close)
+        actor = player(match, 0)
+        teammate = player(match, 0, 1)
+        put(actor, 650, 80)
+        teammate.blind = 1
+        self.assertTrue(match._act_on_door(actor, "long", "close_door"))
+        state = match.state_builder.build(teammate)
+        self.assertEqual(state["doors"], [])
+        self.assertEqual(state["nav"][2][21], 1)
+
+    def test_door_memory_resets_between_rounds(self):
+        self.assertTrue(self.match._act_on_door(self.actor, "long", "close_door"))
+        self.assertEqual(self.match.state_builder.build(self.actor)["doors"][0]["state"], "closed")
+        self.match._start_round(2)
+        self.actor.blind = 1
+        self.assertEqual(self.match.state_builder.build(self.actor)["doors"], [])
+        self.assertEqual(self.door.state, "open")
+
+    def test_invalid_action_is_logged_without_changing_map(self):
+        with patch("engine.match.get_log") as log:
+            self.match._apply_action(self.actor, {"close_door": "missing"}, 0.01)
+        log.return_value.write.assert_called_once()
+        self.assertEqual(self.door.state, "open")
+
+    def test_navigator_replans_only_when_known_geometry_changes(self):
+        state = self.match.state_builder.build(self.actor)
+        navigator = bot_api.Navigator(repath_interval=100)
+        with patch("engine.bot_api.find_path", return_value=[(900, 80)]) as find:
+            navigator.direction(state, (900, 80))
+            navigator.direction(state, (900, 80))
+            self.assertEqual(find.call_count, 1)
+            self.assertTrue(self.match._act_on_door(self.other, "long", "close_door"))
+            self.match.state_builder.build(self.actor)
+            navigator.direction(state, (900, 80))
+            self.assertEqual(find.call_count, 2)
+
+    def test_invalid_door_geometry_rejected(self):
+        with self.assertRaises(ValueError):
+            GameMap(doors=[Door("bad", 0, 0)])
+        with self.assertRaises(ValueError):
+            GameMap(doors=[Door("same", 21, 2), Door("same", 31, 14)])
+        with self.assertRaises(ValueError):
+            Door("bad", True, 2)
+
+    def test_map_can_start_with_closed_door_and_reset_it(self):
+        door = Door("custom", 21, 2, "closed")
+        game_map = GameMap(doors=[door])
+        self.assertFalse(game_map.tile_walkable(21, 2))
+        game_map.set_door_state(door, "broken")
+        self.assertTrue(game_map.tile_walkable(21, 2))
+        game_map.reset_doors()
+        self.assertEqual(door.state, "closed")
+        self.assertFalse(game_map.tile_walkable(21, 2))
+
+
+if __name__ == "__main__":
+    unittest.main()

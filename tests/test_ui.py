@@ -5,9 +5,9 @@ from unittest.mock import Mock, patch
 import pygame
 
 from ui.app import App
-from ui.renderer import MAP_H, MAP_W
+from ui.renderer import MAP_H, MAP_W, Renderer
 from engine.loader import TeamSpec
-from tests.helpers import make_spec
+from tests.helpers import make_match, make_spec
 
 
 class MapInputTests(unittest.TestCase):
@@ -67,6 +67,18 @@ class MapInputTests(unittest.TestCase):
         self.assertIn(broken, self.app.failed)
         self.assertIn(broken, self.app.bots)
         self.assertIn(broken, self.app.match_selection)
+
+    def test_closed_and_open_doors_render_without_rebuilding_city(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        door = match.map.doors[0]
+        surface = pygame.Surface((MAP_W, MAP_H))
+        renderer = Renderer.__new__(Renderer)
+        renderer._draw_doors(surface, match)
+        self.assertEqual(surface.get_at((int(door.pos[0]), int(door.pos[1])))[:3], (0, 0, 0))
+        match.map.set_door_state(door, "closed")
+        renderer._draw_doors(surface, match)
+        self.assertEqual(surface.get_at((int(door.pos[0]), int(door.pos[1])))[:3], (126, 78, 42))
 
 
 if __name__ == "__main__":

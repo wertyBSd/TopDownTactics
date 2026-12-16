@@ -148,7 +148,7 @@ def ray_end(game_map, x: float, y: float, angle: float, distance: float) -> Tupl
     dy = math.sin(angle) * distance
     c = int(x // TILE)
     r = int(y // TILE)
-    if not (0 <= c < COLS and 0 <= r < ROWS) or game_map.tiles[r][c] != 0:
+    if not game_map.tile_walkable(c, r):
         return (x, y)
 
     step_c = 1 if dx > 0 else -1
@@ -159,7 +159,6 @@ def ray_end(game_map, x: float, y: float, angle: float, distance: float) -> Tupl
     t_delta_x = abs(TILE / dx) if abs(dx) > 1e-9 else inf
     t_delta_y = abs(TILE / dy) if abs(dy) > 1e-9 else inf
     t = 0.0
-    tiles = game_map.tiles
     for _ in range(COLS + ROWS + 2):
         if t_max_x < t_max_y:
             t = t_max_x
@@ -173,7 +172,7 @@ def ray_end(game_map, x: float, y: float, angle: float, distance: float) -> Tupl
             break
         if not (0 <= c < COLS and 0 <= r < ROWS):
             break
-        if tiles[r][c] != 0:
+        if not game_map.tile_walkable(c, r):
             return (x + dx * min(1.0, t), y + dy * min(1.0, t))
     return (x + dx, y + dy)
 
@@ -295,6 +294,17 @@ class Renderer:
             angle = player.angle - half + (2.0 * half) * i / rays
             points.append(ray_end(match.map, player.x, player.y, angle, distance))
         pygame.draw.polygon(layer, color, points)
+
+    def _draw_doors(self, surface: pygame.Surface, match) -> None:
+        for door in match.map.doors:
+            rect = pygame.Rect(*door.rect)
+            if door.state == "closed":
+                pygame.draw.rect(surface, (126, 78, 42), rect)
+                pygame.draw.rect(surface, (218, 175, 105), rect, 2)
+            elif door.state == "open":
+                pygame.draw.rect(surface, (162, 124, 76), rect, 2)
+            else:
+                pygame.draw.line(surface, (124, 82, 50), rect.topleft, rect.bottomright, 2)
 
     def _draw_bomb(self, surface: pygame.Surface, match) -> None:
         bomb = match.bomb
@@ -808,6 +818,7 @@ class Renderer:
     ) -> None:
         surface.fill(BG)
         self._world.blit(self._ensure_map(match.map), (0, 0))
+        self._draw_doors(self._world, match)
 
         self._cone_layer.fill((0, 0, 0, 0))
         # Конусы союзников ярче, врагов — бледнее.

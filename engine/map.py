@@ -68,6 +68,35 @@ class Smoke:
     until: float
 
 
+@dataclass
+class Door:
+    id: str
+    c: int
+    r: int
+    state: str = "open"
+    initial_state: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.id, str) or not self.id.strip() or
+                type(self.c) is not int or type(self.r) is not int):
+            raise ValueError("Некорректный идентификатор или координаты двери")
+        if self.state not in ("open", "closed"):
+            raise ValueError(f"Некорректное состояние двери: {self.state}")
+        self.initial_state = self.state
+
+    @property
+    def pos(self) -> Vec:
+        return ((self.c + 0.5) * TILE, (self.r + 0.5) * TILE)
+
+    @property
+    def rect(self) -> Tuple[float, float, float, float]:
+        return (self.c * TILE, self.r * TILE, TILE, TILE)
+
+
+def default_doors() -> List[Door]:
+    return [Door("long", 21, 2), Door("connector_b", 31, 14)]
+
+
 def _carve(grid: List[List[int]], c0: int, r0: int, c1: int, r1: int) -> None:
     for r in range(r0, r1 + 1):
         for c in range(c0, c1 + 1):
@@ -184,11 +213,41 @@ class GameMap:
     defense_spawns: List[Vec] = field(default_factory=lambda: [
         (1.8 * TILE + i * 42.0, 19.1 * TILE) for i in range(config.MAX_TEAM_SIZE + 1)
     ])
+    doors: List[Door] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        self.walls = merge_tiles(self.tiles, SOLID) + merge_tiles(self.tiles, PENETRABLE)
-        self.wall_rects: List[Tuple[float, float, float, float]] = [w.rect for w in self.walls]
+        ids = set()
+        cells = set()
+        for door in self.doors:
+            cell = (door.c, door.r)
+            if (not door.id or door.id in ids or cell in cells or
+                    not (1 <= door.c < COLS - 1 and 1 <= door.r < ROWS - 1) or
+                    self.tiles[door.r][door.c] != EMPTY):
+                raise ValueError(f"Некорректная дверь: {door.id}")
+            ids.add(door.id)
+            cells.add(cell)
+        self.static_walls = merge_tiles(self.tiles, SOLID) + merge_tiles(self.tiles, PENETRABLE)
+        self._refresh_doors()
         self._validate_spawns()
+
+    def _refresh_doors(self) -> None:
+        self.closed_door_cells = {(door.c, door.r) for door in self.doors
+                                  if door.state == "closed"}
+        self.walls = self.static_walls + [
+            Wall(*door.rect) for door in self.doors if door.state == "closed"
+        ]
+        self.wall_rects = [wall.rect for wall in self.walls]
+
+    def set_door_state(self, door: Door, state: str) -> None:
+        if not any(item is door for item in self.doors) or state not in ("open", "closed", "broken"):
+            raise ValueError("Некорректная дверь или состояние")
+        door.state = state
+        self._refresh_doors()
+
+    def reset_doors(self) -> None:
+        for door in self.doors:
+            door.state = door.initial_state
+        self._refresh_doors()
 
     # ------------------------------------------------------------------
     # Свойства
@@ -212,13 +271,13 @@ class GameMap:
         c = int(x // TILE)
         r = int(y // TILE)
         if 0 <= c < COLS and 0 <= r < ROWS:
-            return self.tiles[r][c]
+            return SOLID if (c, r) in self.closed_door_cells else self.tiles[r][c]
         return SOLID
 
     def tile_walkable(self, c: int, r: int) -> bool:
         if not (0 <= c < COLS and 0 <= r < ROWS):
             return False
-        return self.tiles[r][c] == EMPTY
+        return self.tiles[r][c] == EMPTY and (c, r) not in self.closed_door_cells
 
     def walkable_circle(self, x: float, y: float, radius: float = config.PLAYER_RADIUS) -> bool:
         if x < radius or y < radius or x > self.width - radius or y > self.height - radius:
@@ -232,14 +291,15 @@ class GameMap:
         tiles = self.tiles
         for r in range(r0, r1 + 1):
             for c in range(c0, c1 + 1):
-                if 0 <= c < COLS and 0 <= r < ROWS and tiles[r][c] != EMPTY:
+                if (0 <= c < COLS and 0 <= r < ROWS and
+                        (tiles[r][c] != EMPTY or (c, r) in self.closed_door_cells)):
                     rect = (c * TILE, r * TILE, TILE, TILE)
                     if circle_rect_overlap((x, y), radius, rect):
                         return False
         return True
 
     def nav_grid(self) -> List[List[int]]:
-        return [[1 if self.tiles[r][c] == EMPTY else 0 for c in range(COLS)] for r in range(ROWS)]
+        return [[int(self.tile_walkable(c, r)) for c in range(COLS)] for r in range(ROWS)]
 
     # ------------------------------------------------------------------
     # Спавны и пленты
@@ -287,7 +347,8 @@ class GameMap:
                 best = (t[0], walls[index])
         return best
 
-    def los_clear(self, a: Vec, b: Vec, smokes: Sequence[Smoke] = ()) -> bool:
+    def los_clear(self, a: Vec, b: Vec, smokes: Sequence[Smoke] = (),
+                  ignored_door: Optional[Door] = None) -> bool:
         """Есть ли прямая видимость между точками (стены и дым блокируют).
 
         Трассировка идёт по тайловой сетке (DDA), а не по объединённым
@@ -301,7 +362,10 @@ class GameMap:
         if abs(dx) < 1e-9 and abs(dy) < 1e-9:
             tiles = self.tiles
             c, r = int(x0 // TILE), int(y0 // TILE)
-            if 0 <= c < COLS and 0 <= r < ROWS and tiles[r][c] != EMPTY:
+            if (0 <= c < COLS and 0 <= r < ROWS and
+                    (tiles[r][c] != EMPTY or
+                     ((c, r) in self.closed_door_cells and
+                      (ignored_door is None or (c, r) != (ignored_door.c, ignored_door.r))))):
                 return False
             return True
 
@@ -319,7 +383,9 @@ class GameMap:
         for _ in range(COLS + ROWS + 2):
             if not (0 <= c < COLS and 0 <= r < ROWS):
                 break
-            if tiles[r][c] != EMPTY:
+            if (tiles[r][c] != EMPTY or
+                    ((c, r) in self.closed_door_cells and
+                     (ignored_door is None or (c, r) != (ignored_door.c, ignored_door.r)))):
                 return False
             if t_max_x < t_max_y:
                 if t_max_x > 1.0:

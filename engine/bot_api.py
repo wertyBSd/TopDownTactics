@@ -531,6 +531,7 @@ class Navigator:
         self._last_pos: Optional[Vec] = None
         self._last_time: Optional[float] = None
         self._stuck_time = 0.0
+        self._map_revision = None
 
     def reset(self) -> None:
         self.path = []
@@ -539,6 +540,7 @@ class Navigator:
         self._last_pos = None
         self._last_time = None
         self._stuck_time = 0.0
+        self._map_revision = None
 
     def direction(self, state: dict, goal: Vec) -> Vec:
         now = float(state.get("time_total", 0.0))
@@ -562,6 +564,7 @@ class Navigator:
         need_repath = (
             not self.path
             or self.goal is None
+            or self._map_revision != state.get("map_revision")
             or dist(self.goal, goal) > 40.0
             or (now - self._repath_at) > self.repath_interval
         )
@@ -569,6 +572,7 @@ class Navigator:
             self.path = find_path(state, pos, goal)
             self.goal = goal
             self._repath_at = now
+            self._map_revision = state.get("map_revision")
 
         while self.path and dist(pos, self.path[0]) < self.arrive:
             self.path.pop(0)

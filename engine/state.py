@@ -16,6 +16,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import config, economy
 from .geometry import angle_diff, angle_to, clamp, v_dist
+from .map import EMPTY, Door
 from .weapons import (
     BLIND_SPREAD_BONUS,
     GRENADES,
@@ -33,6 +34,8 @@ SOUND_RADIUS = {
     "knife": config.KNIFE_HEAR_RADIUS,
     "smoke": 550.0,
     "flash": 550.0,
+    "door": 500.0,
+    "breach": 900.0,
 }
 
 #: Для этих звуков сторона источника очевидна (закладка/разминирование).
@@ -64,12 +67,15 @@ class StateBuilder:
         self._cache: Dict[int, dict] = {}
         self._enemy_pool: Dict[int, Dict[int, dict]] = {}
         self._mate_pool: Dict[int, Dict[int, dict]] = {}
+        self._known_doors: Dict[int, Dict[str, str]] = {}
+        self._door_signatures: Dict[int, tuple] = {}
+        self._door_revisions: Dict[int, int] = {}
 
     def _build_static(self, match) -> dict:
         game_map = match.map
         walls = [
             {"x": w.x, "y": w.y, "w": w.w, "h": w.h, "penetrable": w.penetrable}
-            for w in game_map.walls
+            for w in game_map.static_walls
         ]
         sites = [
             {"name": s.name, "pos": (s.x, s.y), "radius": s.radius}
@@ -99,7 +105,7 @@ class StateBuilder:
         return {
             "walls": walls,
             "sites": sites,
-            "nav": game_map.nav_grid(),
+            "nav": [[int(tile == EMPTY) for tile in row] for row in game_map.tiles],
             "map": {
                 "width": game_map.width,
                 "height": game_map.height,
@@ -118,6 +124,52 @@ class StateBuilder:
             "fov": config.VIEW_FOV,
             "team_size": len(match.teams[0].players),
         }
+
+    # ------------------------------------------------------------------
+    def reset_door_knowledge(self) -> None:
+        self._known_doors.clear()
+
+    def remember_door(self, player, door: Door) -> None:
+        self._known_doors.setdefault(player.pid, {})[door.id] = door.state
+
+    def _update_doors(self, player, state: dict) -> None:
+        game_map = self.match.map
+        known = self._known_doors.setdefault(player.pid, {})
+        if self.match.honest_info:
+            for door in game_map.doors:
+                distance = v_dist(player.pos, door.pos)
+                in_view = distance <= config.PROXIMITY_RADIUS or (
+                    distance <= player.view_range and
+                    abs(angle_diff(angle_to(player.pos, door.pos), player.angle)) <= player.view_fov / 2
+                )
+                if (player.alive and player.blind <= 0 and in_view and
+                        game_map.los_clear(player.pos, door.pos, self.match.smokes,
+                                           ignored_door=door)):
+                    known[door.id] = door.state
+            observed = known
+        else:
+            observed = {door.id: door.state for door in game_map.doors}
+        signature = tuple((door.id, observed[door.id]) for door in game_map.doors
+                          if door.id in observed)
+        if signature != self._door_signatures.get(player.pid) or "doors" not in state:
+            self._door_signatures[player.pid] = signature
+            self._door_revisions[player.pid] = self._door_revisions.get(player.pid, 0) + 1
+            nav = [row[:] for row in self._static["nav"]]
+            walls = list(self._static["walls"])
+            doors = []
+            for door in game_map.doors:
+                if door.id not in observed:
+                    continue
+                status = observed[door.id]
+                doors.append({"id": door.id, "pos": door.pos, "state": status})
+                if status == "closed":
+                    nav[door.r][door.c] = 0
+                    x, y, w, h = door.rect
+                    walls.append({"x": x, "y": y, "w": w, "h": h, "penetrable": False})
+            state["doors"] = doors
+            state["walls"] = walls
+            state["nav"] = nav
+        state["map_revision"] = self._door_revisions[player.pid]
 
     # ------------------------------------------------------------------
     def _can_see(self, observer, target) -> bool:
@@ -176,6 +228,7 @@ class StateBuilder:
     def build(self, player) -> dict:
         match = self.match
         state = self._cache.get(player.pid) or self._new_state(player)
+        self._update_doors(player, state)
         state["fov"] = player.view_fov
         state["view_range"] = player.view_range
         state["api_version"] = 2 if match.honest_info else 1

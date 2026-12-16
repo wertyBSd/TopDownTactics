@@ -15,9 +15,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import combat, config, economy, physics, round as round_rules
 from .entities import Bomb, Decoy, DroppedWeapon, FireZone, Grenade, Player
-from .geometry import angle_to, v_dist, vec_from_angle
+from .geometry import angle_to, circle_rect_overlap, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
-from .map import GameMap, Smoke
+from .map import GameMap, Smoke, default_doors
 from .sandbox import BotRunner, BotTimeout, get_log
 from .state import StateBuilder
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
@@ -91,7 +91,7 @@ class Match:
     ):
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
-        self.map = game_map if game_map is not None else GameMap()
+        self.map = game_map if game_map is not None else GameMap(doors=default_doors())
         self.team_size = int(team_size)
         self.bot_timeout = bot_timeout
         # Честная информация: звук — направление, зрение не шарится
@@ -255,6 +255,8 @@ class Match:
     # ------------------------------------------------------------------
     def _start_round(self, number: int) -> None:
         self.round_no = number
+        self.map.reset_doors()
+        self.state_builder.reset_door_knowledge()
         round_rules.reset_round_timers(self.round_state, number)
         if number == config.SIDE_SWAP_AFTER + 1 and not self.sides_swapped:
             self.sides_swapped = True
@@ -525,6 +527,10 @@ class Match:
         if not isinstance(action, dict) or not player.alive:
             return
 
+        for key in ("open_door", "close_door", "breach"):
+            if key in action and not self._act_on_door(player, action[key], key):
+                get_log().write(player.team, key, "дверь недоступна или действие невозможно")
+
         if action.get("drop") and not self.drop_weapon(player):
             get_log().write(player.team, "drop", "нет оружия для сброса")
         pickup = action.get("pickup")
@@ -634,6 +640,28 @@ class Match:
     # ------------------------------------------------------------------
     # Бомба
     # ------------------------------------------------------------------
+    def _act_on_door(self, player: Player, door_id, action: str) -> bool:
+        if not isinstance(door_id, str):
+            return False
+        door = next((item for item in self.map.doors if item.id == door_id), None)
+        if door is None or v_dist(player.pos, door.pos) > config.DOOR_INTERACT_RADIUS:
+            return False
+        if not self.map.los_clear(player.pos, door.pos, (), ignored_door=door):
+            return False
+        if door.state == "broken":
+            return False
+        state = {"open_door": "open", "close_door": "closed", "breach": "broken"}[action]
+        if state == "closed" and any(
+                other.alive and circle_rect_overlap(other.pos, config.PLAYER_RADIUS, door.rect)
+                for other in self.players):
+            return False
+        if state != door.state:
+            self.map.set_door_state(door, state)
+            self.add_sound(*door.pos, "breach" if state == "broken" else "door",
+                           player.team, player.pid)
+        self.state_builder.remember_door(player, door)
+        return True
+
     def drop_weapon(self, player: Player) -> bool:
         """Перемещает оружие игрока на землю, сохраняя боезапас."""
         if not player.has_weapon:

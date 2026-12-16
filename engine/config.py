@@ -85,6 +85,7 @@ KNIFE_REWARD = 300
 # В упор бот замечает врага, даже если тот вне конуса обзора: слышно
 # дыхание/шаги и видно боковым зрением. Это спасает от «слепых» дуэлей.
 PROXIMITY_RADIUS = 56.0
+DOOR_INTERACT_RADIUS = 48.0
 
 # Слух
 SHOT_HEAR_RADIUS = 950.0
@@ -106,6 +107,8 @@ SOUND_BEARING_ERROR = {
     "smoke": 14.0,
     "flash": 14.0,
     "bomb_drop": 12.0,
+    "door": 15.0,
+    "breach": 8.0,
 }
 SOUND_OCCLUDED_RADIUS_MULT = 0.55
 SOUND_OCCLUDED_ERROR_MULT = 1.8

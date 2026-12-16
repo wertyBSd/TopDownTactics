@@ -77,8 +77,8 @@ class CityPainter:
         self.map = game_map
         self.fonts = fonts
         self.area_by_cell = self._solid_components()
-        self.solid_walls: List[Wall] = [w for w in game_map.walls if not w.penetrable]
-        self.wood_walls: List[Wall] = [w for w in game_map.walls if w.penetrable]
+        self.solid_walls: List[Wall] = [w for w in game_map.static_walls if not w.penetrable]
+        self.wood_walls: List[Wall] = [w for w in game_map.static_walls if w.penetrable]
         self.buildings: List[Wall] = []
         self.city_walls: List[Wall] = []
         self.props: List[Wall] = []
