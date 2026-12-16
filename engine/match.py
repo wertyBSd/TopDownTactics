@@ -22,7 +22,8 @@ from .sandbox import BotRunner, BotTimeout, get_log
 from .state import StateBuilder
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
-CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload", "plant", "defuse")
+CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload",
+                          "plant", "defuse", "crouch", "walk")
 
 #: Разрешённые типы радио. Всё остальное движок молча отбрасывает.
 RADIO_TYPES = frozenset({
@@ -524,6 +525,9 @@ class Match:
         if pickup is not None and pickup is not False:
             if not self.pickup_weapon(player, pickup):
                 get_log().write(player.team, "pickup", "оружие недоступно для подбора")
+
+        player.crouching = bool(action.get("crouch"))
+        player.walking = bool(action.get("walk")) and not player.crouching
 
         # --- Прицел -----------------------------------------------------
         try:

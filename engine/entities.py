@@ -54,6 +54,8 @@ class Player:
     last_attacker: Optional[int] = None
     match_disabled: bool = False
     moving: bool = False
+    crouching: bool = False
+    walking: bool = False
     planted_bombs: int = 0
     defused_bombs: int = 0
     last_action: Dict[str, Any] = field(default_factory=dict)
@@ -77,7 +79,9 @@ class Player:
     @property
     def speed(self) -> float:
         weight_mult = 1.0 - config.GRENADE_SPEED_PENALTY * sum(self.grenades.values())
-        return config.BASE_SPEED * self.weapon.move_mult * weight_mult
+        stance_mult = (config.CROUCH_SPEED_MULT if self.crouching else
+                       config.WALK_SPEED_MULT if self.walking else 1.0)
+        return config.BASE_SPEED * self.weapon.move_mult * weight_mult * stance_mult
 
     # ------------------------------------------------------------------
     def set_weapon(self, key: str) -> None:
@@ -113,6 +117,9 @@ class Player:
         self.radio_count = 0
         self.radio_time = -999.0
         self.buy_intent = None
+        self.moving = False
+        self.crouching = False
+        self.walking = False
         self.last_action = {}
         self.reloading = False
         self.reload_timer = 0.0

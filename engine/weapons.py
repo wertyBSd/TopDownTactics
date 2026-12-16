@@ -6,6 +6,8 @@ import math
 from dataclasses import dataclass
 from typing import Dict, List
 
+from . import config
+
 
 #: Во сколько раз растёт разброс, если игрок двигается.
 #: Значение зафиксировано и доступно ботам через ``state["spread_rules"]``.
@@ -111,14 +113,17 @@ def weapon_short(key: str) -> str:
 # ---------------------------------------------------------------------------
 # Математика разброса
 # ---------------------------------------------------------------------------
-def current_spread(weapon: Weapon, moving: bool = False, blind: float = 0.0) -> float:
+def current_spread(weapon: Weapon, moving: bool = False, blind: float = 0.0,
+                   crouching: bool = False, walking: bool = False) -> float:
     """Текущий радиус конуса разброса в градусах.
 
     Выстрел отклоняется на случайный угол из ``[-spread, +spread]``.
     Формула одинакова для движка и для подсказок ботам, поэтому бот может
     заранее посчитать, насколько может промахнуться на дистанции.
     """
-    spread = weapon.spread * (MOVE_SPREAD_MULT if moving else 1.0)
+    spread = weapon.spread * (MOVE_SPREAD_MULT if moving and not (walking or crouching) else 1.0)
+    if crouching:
+        spread *= config.CROUCH_SPREAD_MULT
     if blind > 0.0:
         spread += BLIND_SPREAD_BONUS
     return spread

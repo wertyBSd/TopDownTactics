@@ -154,7 +154,8 @@ def fire_weapon(match, player: Player) -> None:
     player.ammo -= 1
     player.shots_fired += 1
 
-    spread = current_spread(weapon, player.moving, player.blind)
+    spread = current_spread(weapon, player.moving, player.blind,
+                            player.crouching, player.walking)
     jitter = math.radians(match.rng.uniform(-spread, spread))
     angle = player.angle + jitter
 

@@ -110,6 +110,7 @@ class StateBuilder:
             "spread_rules": {
                 "move_mult": MOVE_SPREAD_MULT,
                 "blind_bonus": BLIND_SPREAD_BONUS,
+                "crouch_mult": config.CROUCH_SPREAD_MULT,
                 "target_radius": config.PLAYER_RADIUS,
             },
             "view_range": config.VIEW_RANGE,
@@ -177,6 +178,8 @@ class StateBuilder:
             "honest_info": match.honest_info, "headshots": True,
             "grenade_limit": config.GRENADE_LIMIT,
             "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,
+            "crouch_speed_mult": config.CROUCH_SPEED_MULT,
+            "walk_speed_mult": config.WALK_SPEED_MULT,
             "defuse_time": config.DEFUSE_TIME,
             "defuse_kit_mult": config.DEFUSE_KIT_MULT,
             "armor_absorb": config.ARMOR_ABSORB,
@@ -574,10 +577,13 @@ class StateBuilder:
             "is_planting": player.is_planting,
             "is_defusing": player.is_defusing,
             "moving": player.moving,
+            "crouching": player.crouching,
+            "walking": player.walking,
             "move_speed": player.speed * (0.85 if player.reloading else 1.0),
         })
         weapon = player.weapon
-        spread = current_spread(weapon, player.moving, player.blind)
+        spread = current_spread(weapon, player.moving, player.blind,
+                                player.crouching, player.walking)
         me_info["spread_deg"] = spread
         me_info["weapon_range"] = weapon.range
         me_info["out_of_ammo"] = player.ammo <= 0 and player.reserve <= 0

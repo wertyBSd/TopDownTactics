@@ -86,6 +86,55 @@ class SoundObservationTests(unittest.TestCase):
             self.match._apply_action(self.source, {"move": (1, 0)}, dt)
         self.assertEqual(self.match.sounds, [])
 
+    def test_walk_and_crouch_affect_speed_spread_and_steps(self):
+        distance = {}
+        spread = {}
+        sounds = {}
+        for stance, flags in (("run", {}), ("walk", {"walk": True}),
+                              ("crouch", {"crouch": True, "walk": True})):
+            with self.subTest(stance=stance):
+                put(self.source, 1030, 115)
+                self.source.step_timer = 0.0
+                self.match.sounds.clear()
+                start = self.source.pos
+                self.match._apply_action(self.source, {"move": (1, 0), **flags},
+                                         config.STEP_INTERVAL)
+                state = self.match.state_builder.build(self.source)
+                distance[stance] = self.source.pos[0] - start[0]
+                spread[stance] = state["me"]["spread_deg"]
+                sounds[stance] = list(self.match.sounds)
+                self.assertEqual(state["me"]["crouching"], stance == "crouch")
+                self.assertEqual(state["me"]["walking"], stance == "walk")
+                self.assertAlmostEqual(state["me"]["move_speed"], self.source.speed)
+        self.assertAlmostEqual(distance["walk"] / distance["run"], config.WALK_SPEED_MULT)
+        self.assertAlmostEqual(distance["crouch"] / distance["run"], config.CROUCH_SPEED_MULT)
+        self.assertGreater(spread["run"], spread["walk"])
+        self.assertGreater(spread["walk"], spread["crouch"])
+        self.assertLess(sounds["walk"][0]["volume"], sounds["run"][0]["volume"])
+        self.assertEqual(sounds["crouch"], [])
+
+    def test_stances_reset_and_apply_to_actual_shots(self):
+        from engine.weapons import current_spread
+
+        with patch("engine.combat.current_spread", wraps=current_spread) as spread:
+            self.match._apply_action(self.source, {"crouch": True, "shoot": True}, 0.01)
+        self.assertTrue(spread.call_args.args[3])
+        self.match._start_round(2)
+        self.assertFalse(self.source.crouching)
+        self.assertFalse(self.source.walking)
+        self.match._apply_action(self.source, {"walk": True}, 0.01)
+        self.match._apply_action(self.source, {}, 0.01)
+        self.assertFalse(self.source.walking)
+
+    def test_stance_persists_between_bot_decisions(self):
+        self.source.runner.bot.update = lambda state: {"walk": True, "move": (1, 0)}
+        self.match.tick_count = 2
+        self.match._update_players(0.01)
+        self.assertTrue(self.source.walking)
+        self.match.tick_count = 3
+        self.match._update_players(0.01)
+        self.assertTrue(self.source.walking)
+
 
 if __name__ == "__main__":
     unittest.main()
