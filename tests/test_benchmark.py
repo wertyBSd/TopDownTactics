@@ -237,6 +237,30 @@ class BenchmarkTests(unittest.TestCase):
                 with self.subTest(doors=invalid), self.assertRaises(ValueError):
                     self.load_set(directory, [raw])
 
+    def test_external_covers_are_validated_and_independent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            raw["covers"] = [{"id": "crate", "cell": [21, 2], "material": "wood"}]
+            scenario = self.load_set(directory, [raw])[0]
+            first, second = scenario.create_map(1), scenario.create_map(1)
+            first.destroy_cover(first.covers[0])
+            self.assertTrue(first.tile_walkable(21, 2))
+            self.assertFalse(second.tile_walkable(21, 2))
+            first.reset_doors()
+            self.assertFalse(first.tile_walkable(21, 2))
+            for entry in (
+                {"id": "x", "cell": [21, 2], "material": "steel"},
+                {"id": "x", "cell": [True, 2], "material": "wood"},
+                {"id": "x", "cell": [0, 0], "material": "plaster"},
+            ):
+                raw["covers"] = [entry]
+                with self.subTest(entry=entry), self.assertRaises(ValueError):
+                    self.load_set(directory, [raw])
+            raw["covers"] = [{"id": "same", "cell": [21, 2], "material": "wood"}]
+            raw["doors"] = [{"id": "same", "cell": [31, 14]}]
+            with self.assertRaises(ValueError):
+                self.load_set(directory, [raw])
+
     def test_external_scenario_replays_real_headless_matches(self):
         with tempfile.TemporaryDirectory() as directory:
             scenario = self.load_set(directory, [self.scenario_data()])[0]

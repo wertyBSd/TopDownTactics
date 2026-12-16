@@ -17,7 +17,7 @@ from . import combat, config, economy, physics, round as round_rules
 from .entities import Bomb, Decoy, DroppedWeapon, FireZone, Grenade, Player
 from .geometry import angle_to, circle_rect_overlap, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
-from .map import GameMap, Smoke, default_doors
+from .map import GameMap, Smoke, default_covers, default_doors
 from .sandbox import BotRunner, BotTimeout, get_log
 from .state import StateBuilder
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
@@ -91,7 +91,8 @@ class Match:
     ):
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
-        self.map = game_map if game_map is not None else GameMap(doors=default_doors())
+        self.map = (game_map if game_map is not None else
+                    GameMap(doors=default_doors(), covers=default_covers()))
         self.team_size = int(team_size)
         self.bot_timeout = bot_timeout
         # Честная информация: звук — направление, зрение не шарится

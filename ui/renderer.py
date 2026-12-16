@@ -314,6 +314,15 @@ class Renderer:
                 pygame.draw.rect(surface, (162, 124, 76), rect, 2)
             else:
                 pygame.draw.line(surface, (124, 82, 50), rect.topleft, rect.bottomright, 2)
+        for cover in match.map.covers:
+            rect = pygame.Rect(*cover.rect)
+            color = (151, 105, 61) if cover.material == "wood" else (196, 187, 162)
+            if cover.broken:
+                pygame.draw.line(surface, color, rect.topleft, rect.bottomright, 2)
+                pygame.draw.line(surface, color, rect.topright, rect.bottomleft, 2)
+            else:
+                pygame.draw.rect(surface, color, rect)
+                pygame.draw.rect(surface, (80, 72, 58), rect, 2)
 
     def _draw_bomb(self, surface: pygame.Surface, match) -> None:
         bomb = match.bomb

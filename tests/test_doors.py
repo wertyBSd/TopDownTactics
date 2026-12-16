@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from engine import bot_api, combat, config
-from engine.map import Door, GameMap, TILE
+from engine.map import Cover, Door, GameMap, TILE
 from engine.match import Match
 from tests.helpers import make_match, make_spec, player, put
 from ui.renderer import ray_end
@@ -255,6 +255,87 @@ class WindowTests(unittest.TestCase):
         state = self.match.state_builder.build(self.actor)
         self.assertEqual(state["doors"][0]["state"], "broken")
         self.assertEqual(state["nav"][2][21], 1)
+
+
+class CoverTests(unittest.TestCase):
+    def make_cover_match(self, material):
+        cover = Cover("cover", 21, 2, material)
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                      seed=1, game_map=GameMap(covers=[cover]))
+        self.addCleanup(match.close)
+        actor, other = player(match, 0), player(match, 1)
+        put(actor, 650, 80)
+        put(other, 736, 80, math.pi)
+        other.has_helmet = True
+        return match, cover, actor, other
+
+    def test_cover_materials_block_vision_and_motion_but_can_be_shot_through(self):
+        for material in ("wood", "plaster"):
+            with self.subTest(material=material):
+                match, cover, actor, other = self.make_cover_match(material)
+                self.assertFalse(match.map.los_clear(actor.pos, other.pos))
+                self.assertFalse(match.map.walkable_circle(*cover.pos))
+                state = match.state_builder.build(actor)
+                self.assertEqual(state["covers"][0]["material"], material)
+                self.assertFalse(bot_api.has_los(state, actor.pos, other.pos))
+                with patch.object(match.rng, "uniform", return_value=0), \
+                     patch("engine.combat.apply_damage", wraps=combat.apply_damage) as damage:
+                    combat.fire_weapon(match, actor)
+                    initial_damage = damage.call_args.args[2]
+                    self.assertLess(other.hp, 100)
+                    for _ in range(10):
+                        if cover.broken:
+                            break
+                        actor.fire_timer = 0
+                        other.hp = 100
+                        combat.fire_weapon(match, actor)
+                    self.assertTrue(cover.broken)
+                    self.assertTrue(match.map.los_clear(actor.pos, other.pos))
+                    self.assertTrue(match.map.walkable_circle(*cover.pos))
+                    actor.fire_timer = 0
+                    other.hp = 100
+                    combat.fire_weapon(match, actor)
+                    direct_damage = damage.call_args.args[2]
+                self.assertAlmostEqual(initial_damage, direct_damage *
+                                       config.COVER_MATERIALS[material]["damage_mult"])
+                self.assertEqual(sum(sound["kind"] == "breach" for sound in match.sounds), 1)
+                match._start_round(2)
+                self.assertFalse(cover.broken)
+                self.assertEqual(cover.health, config.COVER_MATERIALS[material]["health"])
+
+    def test_unseen_cover_changes_do_not_leak_into_geometry(self):
+        match, cover, actor, _ = self.make_cover_match("wood")
+        state = match.state_builder.build(actor)
+        revision = state["map_revision"]
+        self.assertFalse(state["covers"][0]["broken"])
+        actor.blind = 1
+        match.map.destroy_cover(cover)
+        state = match.state_builder.build(actor)
+        self.assertFalse(state["covers"][0]["broken"])
+        self.assertEqual(state["nav"][2][21], 0)
+        self.assertEqual(state["map_revision"], revision)
+        match.honest_info = False
+        state = match.state_builder.build(actor)
+        self.assertTrue(state["covers"][0]["broken"])
+        self.assertEqual(state["nav"][2][21], 1)
+        match.honest_info = True
+        actor.blind = 0
+        self.assertTrue(match.state_builder.build(actor)["covers"][0]["broken"])
+
+    def test_grenade_bounces_off_intact_cover(self):
+        match, cover, actor, _ = self.make_cover_match("wood")
+        actor.grenades["smoke"] = 1
+        self.assertTrue(combat.throw_grenade(match, actor, "smoke", (730, 80)))
+        combat.update_grenades(match, config.GRENADE_TRAVEL)
+        self.assertLess(match.smokes[0].x, cover.rect[0])
+        self.assertTrue(any(sound["kind"] == "grenade_bounce" for sound in match.sounds))
+
+    def test_cover_behind_target_is_not_damaged(self):
+        match, cover, actor, other = self.make_cover_match("wood")
+        put(other, 660, 80)
+        with patch.object(match.rng, "uniform", return_value=0):
+            combat.fire_weapon(match, actor)
+        self.assertEqual(cover.health, config.COVER_MATERIALS["wood"]["health"])
 
 
 if __name__ == "__main__":

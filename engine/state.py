@@ -69,6 +69,7 @@ class StateBuilder:
         self._enemy_pool: Dict[int, Dict[int, dict]] = {}
         self._mate_pool: Dict[int, Dict[int, dict]] = {}
         self._known_doors: Dict[int, Dict[str, str]] = {}
+        self._known_covers: Dict[int, Dict[str, bool]] = {}
         self._door_signatures: Dict[int, tuple] = {}
         self._door_revisions: Dict[int, int] = {}
 
@@ -129,6 +130,7 @@ class StateBuilder:
     # ------------------------------------------------------------------
     def reset_door_knowledge(self) -> None:
         self._known_doors.clear()
+        self._known_covers.clear()
 
     def remember_door(self, player, door: Door) -> None:
         self._known_doors.setdefault(player.pid, {})[door.id] = door.state
@@ -136,22 +138,31 @@ class StateBuilder:
     def _update_doors(self, player, state: dict) -> None:
         game_map = self.match.map
         known = self._known_doors.setdefault(player.pid, {})
+        known_covers = self._known_covers.setdefault(player.pid, {})
         if self.match.honest_info:
-            for door in game_map.doors:
-                distance = v_dist(player.pos, door.pos)
+            for item in [*game_map.doors, *game_map.covers]:
+                distance = v_dist(player.pos, item.pos)
                 in_view = distance <= config.PROXIMITY_RADIUS or (
                     distance <= player.view_range and
-                    abs(angle_diff(angle_to(player.pos, door.pos), player.angle)) <= player.view_fov / 2
+                    abs(angle_diff(angle_to(player.pos, item.pos), player.angle)) <= player.view_fov / 2
                 )
                 if (player.alive and player.blind <= 0 and in_view and
-                        game_map.los_clear(player.pos, door.pos, self.match.smokes,
-                                           ignored_door=door)):
-                    known[door.id] = door.state
+                        game_map.los_clear(player.pos, item.pos, self.match.smokes,
+                                           ignored_door=item)):
+                    if isinstance(item, Door):
+                        known[item.id] = item.state
+                    else:
+                        known_covers[item.id] = item.broken
             observed = known
+            observed_covers = known_covers
         else:
             observed = {door.id: door.state for door in game_map.doors}
-        signature = tuple((door.id, observed[door.id]) for door in game_map.doors
-                          if door.id in observed)
+            observed_covers = {cover.id: cover.broken for cover in game_map.covers}
+        signature = (
+            tuple((door.id, observed[door.id]) for door in game_map.doors if door.id in observed),
+            tuple((cover.id, observed_covers[cover.id]) for cover in game_map.covers
+                  if cover.id in observed_covers),
+        )
         if signature != self._door_signatures.get(player.pid) or "doors" not in state:
             self._door_signatures[player.pid] = signature
             self._door_revisions[player.pid] = self._door_revisions.get(player.pid, 0) + 1
@@ -169,7 +180,20 @@ class StateBuilder:
                     walls.append({"x": x, "y": y, "w": w, "h": h,
                                   "penetrable": door.kind == "window",
                                   "transparent": door.kind == "window"})
+            covers = []
+            for cover in game_map.covers:
+                if cover.id not in observed_covers:
+                    continue
+                broken = observed_covers[cover.id]
+                covers.append({"id": cover.id, "pos": cover.pos,
+                               "material": cover.material, "broken": broken})
+                if not broken:
+                    nav[cover.r][cover.c] = 0
+                    x, y, w, h = cover.rect
+                    walls.append({"x": x, "y": y, "w": w, "h": h,
+                                  "penetrable": True, "material": cover.material})
             state["doors"] = doors
+            state["covers"] = covers
             state["walls"] = walls
             state["nav"] = nav
         state["map_revision"] = self._door_revisions[player.pid]
@@ -252,6 +276,7 @@ class StateBuilder:
             "door_health": config.DOOR_HEALTH,
             "window_health": config.WINDOW_HEALTH,
             "window_damage_mult": config.WINDOW_DAMAGE_MULT,
+            "cover_materials": {name: dict(values) for name, values in config.COVER_MATERIALS.items()},
             "defuse_time": config.DEFUSE_TIME,
             "defuse_kit_mult": config.DEFUSE_KIT_MULT,
             "armor_absorb": config.ARMOR_ABSORB,

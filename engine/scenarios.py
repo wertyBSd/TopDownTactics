@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .map import COLS, ROWS, TILE, Door, GameMap, Site
+from . import config
+from .map import COLS, ROWS, TILE, Cover, Door, GameMap, Site
 
 
 def _number(value: Any, label: str) -> float:
@@ -40,6 +41,14 @@ class ScenarioDoor:
 
 
 @dataclass(frozen=True)
+class ScenarioCover:
+    id: str
+    c: int
+    r: int
+    material: str
+
+
+@dataclass(frozen=True)
 class Scenario:
     name: str
     tiles: tuple[tuple[int, ...], ...]
@@ -48,6 +57,7 @@ class Scenario:
     sites: tuple[Site, ...]
     digest: str
     doors: tuple[ScenarioDoor, ...] = ()
+    covers: tuple[ScenarioCover, ...] = ()
 
     def create_map(self, team_size: int) -> GameMap:
         if min(len(self.attack_spawns), len(self.defense_spawns)) < team_size:
@@ -58,6 +68,7 @@ class Scenario:
             attack_spawns=list(self.attack_spawns),
             defense_spawns=list(self.defense_spawns),
             doors=[Door(door.id, door.c, door.r, door.state, door.kind) for door in self.doors],
+            covers=[Cover(cover.id, cover.c, cover.r, cover.material) for cover in self.covers],
         )
 
 
@@ -111,10 +122,24 @@ def _parse_scenario(raw: Any) -> Scenario:
                 status not in ("open", "closed") or kind not in ("door", "window")):
             raise ValueError(f"{name}: некорректное описание двери")
         doors.append(ScenarioDoor(door_id, cell[0], cell[1], status, kind))
+    raw_covers = raw.get("covers", [])
+    if not isinstance(raw_covers, list):
+        raise ValueError(f"{name}: covers должен быть списком")
+    covers = []
+    for entry in raw_covers:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{name}: укрытие должно быть объектом")
+        cover_id, cell, material = entry.get("id"), entry.get("cell"), entry.get("material")
+        if (not isinstance(cover_id, str) or not cover_id.strip() or
+                not isinstance(cell, list) or len(cell) != 2 or
+                any(type(coordinate) is not int for coordinate in cell) or
+                not isinstance(material, str) or material not in config.COVER_MATERIALS):
+            raise ValueError(f"{name}: некорректное описание укрытия")
+        covers.append(ScenarioCover(cover_id, cell[0], cell[1], material))
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"),
                                       ensure_ascii=False).encode("utf-8")).hexdigest()
     scenario = Scenario(name, tuple(tuple(row) for row in tiles),
-                        spawns[0], spawns[1], tuple(sites), digest, tuple(doors))
+                        spawns[0], spawns[1], tuple(sites), digest, tuple(doors), tuple(covers))
     scenario.create_map(1)
     return scenario
 

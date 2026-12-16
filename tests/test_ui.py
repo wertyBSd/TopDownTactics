@@ -80,6 +80,23 @@ class MapInputTests(unittest.TestCase):
         renderer._draw_doors(surface, match)
         self.assertEqual(surface.get_at((int(door.pos[0]), int(door.pos[1])))[:3], (126, 78, 42))
 
+    def test_windows_and_covers_render_dynamic_states(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        window = next(door for door in match.map.doors if door.kind == "window")
+        cover = match.map.covers[0]
+        surface = pygame.Surface((MAP_W, MAP_H))
+        renderer = Renderer.__new__(Renderer)
+        match.map.set_door_state(window, "closed")
+        renderer._draw_doors(surface, match)
+        self.assertEqual(surface.get_at(tuple(map(int, window.pos)))[:3], (94, 166, 185))
+        probe = (int(cover.pos[0] + 4), int(cover.pos[1]))
+        self.assertNotEqual(surface.get_at(probe)[:3], (0, 0, 0))
+        match.map.destroy_cover(cover)
+        surface.fill((0, 0, 0))
+        renderer._draw_doors(surface, match)
+        self.assertEqual(surface.get_at(probe)[:3], (0, 0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

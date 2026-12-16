@@ -89,6 +89,10 @@ DOOR_INTERACT_RADIUS = 48.0
 DOOR_HEALTH = 80.0
 WINDOW_HEALTH = 20.0
 WINDOW_DAMAGE_MULT = 0.85
+COVER_MATERIALS = {
+    "wood": {"health": 70.0, "damage_mult": 0.65},
+    "plaster": {"health": 45.0, "damage_mult": 0.8},
+}
 
 # Слух
 SHOT_HEAR_RADIUS = 950.0
