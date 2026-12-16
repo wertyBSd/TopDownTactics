@@ -111,6 +111,7 @@ class StateBuilder:
                 "move_mult": MOVE_SPREAD_MULT,
                 "blind_bonus": BLIND_SPREAD_BONUS,
                 "crouch_mult": config.CROUCH_SPREAD_MULT,
+                "scope_mult": config.SCOPE_SPREAD_MULT,
                 "target_radius": config.PLAYER_RADIUS,
             },
             "view_range": config.VIEW_RANGE,
@@ -122,10 +123,10 @@ class StateBuilder:
     def _can_see(self, observer, target) -> bool:
         if not observer.alive or observer.blind > 0.0:
             return False
-        if v_dist(observer.pos, target.pos) > config.VIEW_RANGE:
+        if v_dist(observer.pos, target.pos) > observer.view_range:
             return False
         direction = angle_to(observer.pos, target.pos)
-        if abs(angle_diff(direction, observer.angle)) > config.VIEW_FOV / 2.0:
+        if abs(angle_diff(direction, observer.angle)) > observer.view_fov / 2.0:
             return False
         return self.match.map.los_clear(observer.pos, target.pos, self.match.smokes)
 
@@ -175,6 +176,8 @@ class StateBuilder:
     def build(self, player) -> dict:
         match = self.match
         state = self._cache.get(player.pid) or self._new_state(player)
+        state["fov"] = player.view_fov
+        state["view_range"] = player.view_range
         state["api_version"] = 2 if match.honest_info else 1
         state["rules"] = {
             "honest_info": match.honest_info, "headshots": True,
@@ -183,6 +186,9 @@ class StateBuilder:
             "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,
             "crouch_speed_mult": config.CROUCH_SPEED_MULT,
             "walk_speed_mult": config.WALK_SPEED_MULT,
+            "scope_speed_mult": config.SCOPE_SPEED_MULT,
+            "scope_view_range": config.SCOPE_VIEW_RANGE,
+            "scope_fov": config.SCOPE_FOV,
             "defuse_time": config.DEFUSE_TIME,
             "defuse_kit_mult": config.DEFUSE_KIT_MULT,
             "armor_absorb": config.ARMOR_ABSORB,
@@ -583,11 +589,12 @@ class StateBuilder:
             "moving": player.moving,
             "crouching": player.crouching,
             "walking": player.walking,
+            "scoped": player.scoped,
             "move_speed": player.speed * (0.85 if player.reloading else 1.0),
         })
         weapon = player.weapon
         spread = current_spread(weapon, player.moving, player.blind,
-                                player.crouching, player.walking)
+                                player.crouching, player.walking, player.scoped)
         me_info["spread_deg"] = spread
         me_info["weapon_range"] = weapon.range
         me_info["out_of_ammo"] = player.ammo <= 0 and player.reserve <= 0
@@ -655,8 +662,8 @@ class StateBuilder:
                 pos = (smoke.x, smoke.y)
                 distance = v_dist(player.pos, pos)
                 in_view = distance <= smoke.radius or (
-                    distance <= config.VIEW_RANGE
-                    and abs(angle_diff(angle_to(player.pos, pos), player.angle)) <= config.VIEW_FOV / 2.0
+                    distance <= player.view_range
+                    and abs(angle_diff(angle_to(player.pos, pos), player.angle)) <= player.view_fov / 2.0
                 )
                 if (player.alive and player.blind <= 0.0 and in_view
                         and match.map.los_clear(

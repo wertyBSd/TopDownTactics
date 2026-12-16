@@ -287,8 +287,8 @@ class Renderer:
             return
         base = SIDE_COLORS[player.side]
         color = (*base, 26)
-        distance = config.VIEW_RANGE
-        half = config.VIEW_FOV / 2.0
+        distance = player.view_range
+        half = player.view_fov / 2.0
         rays = 13
         points = [(player.x, player.y)]
         for i in range(rays + 1):

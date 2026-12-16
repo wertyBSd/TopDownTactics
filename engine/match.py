@@ -23,7 +23,7 @@ from .state import StateBuilder
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
 CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload",
-                          "plant", "defuse", "crouch", "walk")
+                          "plant", "defuse", "crouch", "walk", "scope")
 
 #: Разрешённые типы радио. Всё остальное движок молча отбрасывает.
 RADIO_TYPES = frozenset({
@@ -534,6 +534,7 @@ class Match:
 
         player.crouching = bool(action.get("crouch"))
         player.walking = bool(action.get("walk")) and not player.crouching
+        player.scoped = bool(action.get("scope")) and player.has_weapon and player.weapon_key == "awp"
 
         # --- Прицел -----------------------------------------------------
         try:
@@ -642,6 +643,7 @@ class Match:
             self.weapon_seq, player.x, player.y, player.weapon_key, player.ammo, player.reserve
         ))
         player.has_weapon = False
+        player.scoped = False
         player.weapon_key = DEFAULT_WEAPON
         player.ammo = player.reserve = 0
         player.reloading = False

@@ -67,6 +67,10 @@ CROUCH_SPREAD_MULT = 0.80
 VIEW_RANGE = 900.0
 VIEW_FOV_DEG = 110.0
 VIEW_FOV = VIEW_FOV_DEG * 3.141592653589793 / 180.0
+SCOPE_FOV = 40.0 * 3.141592653589793 / 180.0
+SCOPE_VIEW_RANGE = 1800.0
+SCOPE_SPEED_MULT = 0.75
+SCOPE_SPREAD_MULT = 0.5
 
 # Ближний бой: нож есть у всех и не тратит патроны. Если магазин и запас
 # пусты, действие shoot автоматически превращается в удар ножом.

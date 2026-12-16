@@ -155,7 +155,7 @@ def fire_weapon(match, player: Player) -> None:
     player.shots_fired += 1
 
     spread = current_spread(weapon, player.moving, player.blind,
-                            player.crouching, player.walking)
+                            player.crouching, player.walking, player.scoped)
     jitter = math.radians(match.rng.uniform(-spread, spread))
     angle = player.angle + jitter
 
@@ -348,4 +348,4 @@ def explode_bomb(match, x: float, y: float) -> None:
 def spread_preview(player: Player) -> float:
     """Текущий разброс в градусах (для HUD/подсказок)."""
     return current_spread(player.weapon, player.moving, player.blind,
-                          player.crouching, player.walking)
+                          player.crouching, player.walking, player.scoped)

@@ -117,7 +117,8 @@ def weapon_short(key: str) -> str:
 # Математика разброса
 # ---------------------------------------------------------------------------
 def current_spread(weapon: Weapon, moving: bool = False, blind: float = 0.0,
-                   crouching: bool = False, walking: bool = False) -> float:
+                   crouching: bool = False, walking: bool = False,
+                   scoped: bool = False) -> float:
     """Текущий радиус конуса разброса в градусах.
 
     Выстрел отклоняется на случайный угол из ``[-spread, +spread]``.
@@ -127,6 +128,8 @@ def current_spread(weapon: Weapon, moving: bool = False, blind: float = 0.0,
     spread = weapon.spread * (MOVE_SPREAD_MULT if moving and not (walking or crouching) else 1.0)
     if crouching:
         spread *= config.CROUCH_SPREAD_MULT
+    if scoped and weapon.key == "awp":
+        spread *= config.SCOPE_SPREAD_MULT
     if blind > 0.0:
         spread += BLIND_SPREAD_BONUS
     return spread

@@ -1,10 +1,12 @@
 import math
 import types
 import unittest
+from unittest.mock import patch
 
 from engine import combat, config, economy, physics
 from engine.entities import FireZone
 from engine.match import Match
+from engine.weapons import current_spread
 from tests.helpers import IdleBot, make_match, player, put
 
 
@@ -13,6 +15,54 @@ def no_spread(match: Match) -> None:
 
 
 class DamageTests(unittest.TestCase):
+    def test_awp_scope_changes_vision_speed_and_actual_spread(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        shooter = player(match, 0)
+        target = player(match, 1)
+        put(shooter, 100, 100, 0)
+        put(target, 1100, 100)
+        match._apply_action(shooter, {"scope": True}, 0.01)
+        self.assertFalse(shooter.scoped)
+        shooter.set_weapon("awp")
+        with patch.object(match.map, "los_clear", return_value=True):
+            self.assertFalse(match.state_builder._can_see(shooter, target))
+            base_speed = shooter.speed
+            match._apply_action(shooter, {"scope": True}, 0.01)
+            self.assertTrue(match.state_builder._can_see(shooter, target))
+            self.assertAlmostEqual(shooter.speed, base_speed * config.SCOPE_SPEED_MULT)
+            state = match.state_builder.build(shooter)
+            self.assertTrue(state["me"]["scoped"])
+            self.assertEqual(state["fov"], config.SCOPE_FOV)
+            self.assertEqual(state["view_range"], config.SCOPE_VIEW_RANGE)
+            self.assertAlmostEqual(state["me"]["spread_deg"],
+                                   shooter.weapon.spread * config.SCOPE_SPREAD_MULT)
+            self.assertEqual(combat.spread_preview(shooter), state["me"]["spread_deg"])
+            with patch("engine.combat.current_spread", wraps=current_spread) as spread:
+                match._apply_action(shooter, {"scope": True, "shoot": True}, 0.01)
+            self.assertTrue(spread.call_args.args[5])
+            put(target, 450, 450)
+            self.assertFalse(match.state_builder._can_see(shooter, target))
+            match._apply_action(shooter, {}, 0.01)
+            self.assertTrue(match.state_builder._can_see(shooter, target))
+        match._apply_action(shooter, {"scope": True}, 0.01)
+        self.assertTrue(match.drop_weapon(shooter))
+        self.assertFalse(shooter.scoped)
+
+    def test_scope_persists_between_decisions_and_resets_each_round(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        shooter = player(match, 0)
+        shooter.set_weapon("awp")
+        shooter.runner.bot.update = lambda state: {"scope": True}
+        match.tick_count = 0
+        match._update_players(0.01)
+        match.tick_count = 1
+        match._update_players(0.01)
+        self.assertTrue(shooter.scoped)
+        match._start_round(2)
+        self.assertFalse(shooter.scoped)
+
     def test_fire_damages_enemies_blocks_entry_and_allows_escape(self):
         match = make_match()
         self.addCleanup(match.close)

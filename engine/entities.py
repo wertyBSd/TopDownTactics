@@ -56,6 +56,7 @@ class Player:
     moving: bool = False
     crouching: bool = False
     walking: bool = False
+    scoped: bool = False
     planted_bombs: int = 0
     defused_bombs: int = 0
     last_action: Dict[str, Any] = field(default_factory=dict)
@@ -81,7 +82,16 @@ class Player:
         weight_mult = 1.0 - config.GRENADE_SPEED_PENALTY * sum(self.grenades.values())
         stance_mult = (config.CROUCH_SPEED_MULT if self.crouching else
                        config.WALK_SPEED_MULT if self.walking else 1.0)
-        return config.BASE_SPEED * self.weapon.move_mult * weight_mult * stance_mult
+        scope_mult = config.SCOPE_SPEED_MULT if self.scoped else 1.0
+        return config.BASE_SPEED * self.weapon.move_mult * weight_mult * stance_mult * scope_mult
+
+    @property
+    def view_range(self) -> float:
+        return config.SCOPE_VIEW_RANGE if self.scoped else config.VIEW_RANGE
+
+    @property
+    def view_fov(self) -> float:
+        return config.SCOPE_FOV if self.scoped else config.VIEW_FOV
 
     # ------------------------------------------------------------------
     def set_weapon(self, key: str) -> None:
@@ -89,6 +99,7 @@ class Player:
             return
         self.weapon_key = key
         self.has_weapon = True
+        self.scoped = False
         weapon = WEAPONS[key]
         self.ammo = weapon.mag
         self.reserve = weapon.reserve
@@ -120,6 +131,7 @@ class Player:
         self.moving = False
         self.crouching = False
         self.walking = False
+        self.scoped = False
         self.last_action = {}
         self.reloading = False
         self.reload_timer = 0.0
@@ -136,6 +148,7 @@ class Player:
         """Сброс снаряжения после смерти."""
         self.weapon_key = DEFAULT_WEAPON
         self.has_weapon = True
+        self.scoped = False
         self.ammo = WEAPONS[DEFAULT_WEAPON].mag
         self.reserve = WEAPONS[DEFAULT_WEAPON].reserve
         self.armor = 0
