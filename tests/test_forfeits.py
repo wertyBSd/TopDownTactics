@@ -165,6 +165,16 @@ class ForfeitTests(unittest.TestCase):
         broken = report["summary"]["broken"]
         self.assertEqual((broken["losses"], broken["forfeits"], broken["errors"]), (2, 2, 2))
         self.assertEqual(report["summary"]["good"]["wins"], 2)
+        self.assertEqual(report["elo_matches"], 2)
+        self.assertLess(broken["elo"], report["elo_initial"])
+
+    def test_double_forfeit_does_not_change_elo(self):
+        report = run_benchmark(make_spec("broken_a", ConstructorFailure),
+                               make_spec("broken_b", ConstructorFailure), 1, 1, 1)
+        self.assertEqual(report["elo_matches"], 0)
+        self.assertTrue(all(match["elo"] is None for match in report["matches"]))
+        self.assertEqual(report["summary"]["broken_a"]["elo"], report["elo_initial"])
+        self.assertEqual(report["summary"]["broken_b"]["elo"], report["elo_initial"])
 
     def test_cli_accepts_broken_team_and_rejects_unknown_name(self):
         broken = TeamSpec("broken", Path("broken.py"), load_error="ImportError: broken")

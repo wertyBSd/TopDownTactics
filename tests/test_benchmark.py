@@ -72,6 +72,12 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(all(m.closed and not m.honest_info for m in created))
         self.assertEqual(report["summary"]["alpha"]["wins"], 2)
         self.assertEqual(report["summary"]["alpha"]["win_rate"], 0.5)
+        self.assertEqual(report["elo_matches"], 4)
+        self.assertEqual(report["matches"][0]["elo"]["before"],
+                         {"alpha": 1500.0, "beta": 1500.0})
+        self.assertEqual(report["matches"][0]["elo"]["after"],
+                         {"alpha": 1516.0, "beta": 1484.0})
+        self.assertAlmostEqual(sum(team["elo"] for team in report["summary"].values()), 3000)
         self.assertEqual(report["summary"]["alpha"]["win_rate_ci95"], [0.5, 0.5])
         self.assertEqual(report["clean_seed_pairs"], 2)
         self.assertEqual(report["summary"]["alpha"]["clean_win_rate_ci95"], [0.5, 0.5])
@@ -238,6 +244,8 @@ class BenchmarkTests(unittest.TestCase):
                 report = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 4, 1,
                                        scenario=scenario)
             self.assertEqual(report["initial_side_sizes"], {"attack": 3, "defense": 5})
+            self.assertEqual(report["elo_matches"], 2)
+            self.assertEqual(report["summary"]["alpha"]["elo"], 1500)
             self.assertEqual(observed[0], (
                 [("alpha", config.ATTACK, 3), ("beta", config.DEFENSE, 5)],
                 [("alpha", config.DEFENSE, 3), ("beta", config.ATTACK, 5)]))

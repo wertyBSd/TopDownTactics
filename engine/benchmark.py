@@ -11,6 +11,9 @@ from .loader import TeamSpec
 from .match import Match
 from .scenarios import Scenario
 
+ELO_INITIAL = 1500.0
+ELO_K = 32.0
+
 
 def _paired_win_interval(wins_by_seed: List[int]) -> Optional[list[float]]:
     """95%-интервал bootstrap по парам матчей одного seed."""
@@ -96,6 +99,24 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             finally:
                 match.close()
 
+    ratings = {team_a.name: ELO_INITIAL, team_b.name: ELO_INITIAL}
+    rated_matches = 0
+    for entry in matches:
+        result = entry["result"]
+        first, second = result["teams"]
+        winner = result["winner"]
+        if winner is None and not result["draw"]:
+            entry["elo"] = None
+            continue
+        score = 0.5 if result["draw"] else float(winner == first)
+        expected = 1.0 / (1.0 + 10.0 ** ((ratings[second] - ratings[first]) / 400.0))
+        change = ELO_K * (score - expected)
+        before = dict(ratings)
+        ratings[first] += change
+        ratings[second] -= change
+        entry["elo"] = {"before": before, "after": dict(ratings)}
+        rated_matches += 1
+
     summary: Dict[str, dict] = {}
     clean_pairs = []
     for index in range(0, len(matches), 2):
@@ -140,6 +161,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         summary[team.name] = {
             "matches": len(matches), "wins": wins, "losses": losses, "draws": draws,
             "forfeits": forfeits,
+            "elo": ratings[team.name],
             "win_rate": wins / len(matches),
             "win_rate_ci95": _paired_win_interval(wins_by_seed),
             "round_diff_median": statistics.median(diffs),
@@ -168,6 +190,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             if scenario and scenario.team_sizes is not None else
             {"attack": team_size, "defense": team_size}
         ),
+        "elo_initial": ELO_INITIAL, "elo_k": ELO_K, "elo_matches": rated_matches,
         "honest_info": honest_info,
         "mode": mode,
         "site_policy": site_policy,
