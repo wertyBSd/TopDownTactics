@@ -94,6 +94,48 @@ class ElevationMovementTests(unittest.TestCase):
                                             bot_api.PATH_CLEARANCE))
         self.assertTrue(bot_api.has_los(state, self.player.pos, (240, 112)))
 
+    def test_navigator_reaches_both_overlapping_levels(self):
+        navigator = bot_api.Navigator()
+        for target, level in (((272, 112), 1), ((272, 112), 0)):
+            for _ in range(120):
+                state = self.match.state_builder.build(self.player)
+                action = navigator.action(state, target, level)
+                self.assertIsNotNone(action)
+                self.match._apply_action(self.player, action, config.TICK_DT)
+                if self.player.level == level and abs(self.player.x - target[0]) < 16:
+                    break
+            else:
+                self.fail(f"Не достигнут уровень {level}")
+
+    def test_navigator_reports_unreachable_upper_floor(self):
+        state = self.match.state_builder.build(self.player)
+        self.assertIsNone(bot_api.Navigator().action(state, (208, 112), 1))
+        self.assertIsNone(bot_api.Navigator().action(state, (257, 112), 1))
+
+    def test_layer_route_can_use_two_ladders(self):
+        state = {
+            "nav_ground": [[1] * 5 for _ in range(3)],
+            "nav": [[1] * 5 for _ in range(3)],
+            "levels": [[0] * 5, [0, 1, 0, 1, 0], [0] * 5],
+            "ladders": [
+                {"id": "first", "lower": (1, 0), "upper": (1, 1)},
+                {"id": "second", "lower": (3, 0), "upper": (3, 1)},
+            ],
+            "map": {"tile": 32, "width": 160, "height": 96},
+            "me": {"pos": (48, 48), "level": 1},
+        }
+        route = bot_api._level_route(state, (48, 48), (112, 48), 1)
+        self.assertEqual([edge[2] for edge in route if edge[2] is not None],
+                         ["first", "second"])
+
+    def test_navigator_replans_when_landing_is_blocked(self):
+        state = self.match.state_builder.build(self.player)
+        navigator = bot_api.Navigator()
+        self.assertEqual(navigator.action(state, (272, 112), 1), {"climb": "stairs"})
+        state["nav_ground"][3][8] = 0
+        state["map_revision"] += 1
+        self.assertIsNone(navigator.action(state, (272, 112), 1))
+
     def test_spawn_uses_surface_level_and_rejects_height_boundary(self):
         game_map = elevation_map()
         game_map.attack_spawns = [(272, 112)]

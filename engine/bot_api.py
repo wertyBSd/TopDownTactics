@@ -15,6 +15,7 @@ import heapq
 import math
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from .config import LADDER_INTERACT_RADIUS
 from .geometry import angle_diff, angle_to, circle_rect_overlap, clamp, v_dist, v_norm
 
 Vec = Tuple[float, float]
@@ -543,6 +544,71 @@ def unreachable_sites(state: dict, start: Optional[Vec] = None) -> List[dict]:
     return result
 
 
+def _level_route(state: dict, start: Vec, goal: Vec, goal_level: int):
+    """Строит путь по клеткам двух этажей, переходя между ними только по лестницам."""
+    nav = state.get("nav_ground", state["nav"])
+    levels = state.get("levels")
+    tile = float(state.get("map", {}).get("tile", 32))
+    rows, cols = len(nav), len(nav[0])
+
+    def cell(pos):
+        return int(pos[0] // tile), int(pos[1] // tile)
+
+    def available(c, r, level):
+        return (0 <= r < rows and 0 <= c < cols and nav[r][c] == 1 and
+                (level == 0 or (levels is not None and levels[r][c] == 1)))
+
+    start_cell = (*cell(start), state.get("me", {}).get("level", 0))
+    goal_cell = (*cell(goal), goal_level)
+    if not available(*start_cell) or not available(*goal_cell):
+        return []
+    ladder_links = {}
+    for ladder in state.get("ladders", ()):
+        low = (*ladder["lower"], 0)
+        high = (*ladder["upper"], 1)
+        if available(*low) and available(*high):
+            ladder_links.setdefault(low, []).append((high, ladder["id"]))
+            ladder_links.setdefault(high, []).append((low, ladder["id"]))
+
+    # Dijkstra accounts for ladders that may lead away from the destination.
+    queue = [(0.0, start_cell)]
+    costs = {start_cell: 0.0}
+    previous = {}
+    while queue:
+        cost, current = heapq.heappop(queue)
+        if cost > costs[current]:
+            continue
+        if current == goal_cell:
+            break
+        c, r, level = current
+        edges = [(node, 1.0, ladder_id)
+                 for node, ladder_id in ladder_links.get(current, ())]
+        for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1),
+                       (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            nc, nr = c + dc, r + dr
+            if not available(nc, nr, level):
+                continue
+            if dc and dr and not (available(c + dc, r, level) and available(c, r + dr, level)):
+                continue
+            edges.append(((nc, nr, level), math.sqrt(2) if dc and dr else 1.0, None))
+        for node, step, ladder_id in edges:
+            new_cost = cost + step
+            if new_cost < costs.get(node, math.inf):
+                costs[node] = new_cost
+                previous[node] = (current, ladder_id)
+                heapq.heappush(queue, (new_cost, node))
+    if goal_cell not in costs:
+        return []
+    route = []
+    node = goal_cell
+    while node != start_cell:
+        parent, ladder_id = previous[node]
+        route.append((parent, node, ladder_id))
+        node = parent
+    route.reverse()
+    return route
+
+
 class Navigator:
     """Удобная обёртка с кэшированием пути — держите один на бота."""
 
@@ -557,6 +623,8 @@ class Navigator:
         self._last_time: Optional[float] = None
         self._stuck_time = 0.0
         self._map_revision = None
+        self._level_route_key = None
+        self._level_route = []
 
     def reset(self) -> None:
         self.path = []
@@ -566,6 +634,41 @@ class Navigator:
         self._last_time = None
         self._stuck_time = 0.0
         self._map_revision = None
+        self._level_route_key = None
+        self._level_route = []
+
+    def action(self, state: dict, goal: Vec, goal_level: int) -> Optional[dict]:
+        """Возвращает движение или переход по лестнице; None означает недостижимую цель."""
+        if type(goal_level) is not int or goal_level not in (0, 1):
+            raise ValueError("Уровень цели должен быть 0 или 1")
+        goal_state = dict(state)
+        goal_state["me"] = {**state.get("me", {}), "level": goal_level}
+        if not point_walkable(goal_state, goal, PATH_CLEARANCE):
+            return None
+        pos = my_pos(state)
+        tile = float(state.get("map", {}).get("tile", 32))
+        current_level = state.get("me", {}).get("level", 0)
+        key = (int(pos[0] // tile), int(pos[1] // tile), current_level,
+               int(goal[0] // tile), int(goal[1] // tile), goal_level,
+               state.get("map_revision"))
+        if key != self._level_route_key:
+            self._level_route = _level_route(state, pos, goal, goal_level)
+            self._level_route_key = key
+        if not self._level_route:
+            if key[:3] != key[3:6]:
+                return None
+            return {"move": self.direction(state, goal)}
+        for source, _, ladder_id in self._level_route:
+            if ladder_id is None:
+                continue
+            landing = ((source[0] + 0.5) * tile, (source[1] + 0.5) * tile)
+            if dist(pos, landing) <= LADDER_INTERACT_RADIUS:
+                return {"climb": ladder_id}
+            if dist(pos, landing) < self.arrive * 1.5 and walk_clear(
+                    state, pos, landing, PATH_CLEARANCE):
+                return {"move": direction(pos, landing)}
+            return {"move": self.direction(state, landing)}
+        return {"move": self.direction(state, goal)}
 
     def direction(self, state: dict, goal: Vec) -> Vec:
         now = float(state.get("time_total", 0.0))
