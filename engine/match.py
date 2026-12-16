@@ -14,13 +14,13 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import combat, config, economy, physics, round as round_rules
-from .entities import Bomb, Grenade, Player
+from .entities import Bomb, DroppedWeapon, Grenade, Player
 from .geometry import angle_to, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
 from .map import GameMap, Smoke
 from .sandbox import BotRunner, BotTimeout, get_log
 from .state import StateBuilder
-from .weapons import GRENADES, WEAPONS
+from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
 CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload", "plant", "defuse")
 
@@ -104,6 +104,8 @@ class Match:
 
         # Состояние мира.
         self.bomb = Bomb()
+        self.dropped_weapons: List[DroppedWeapon] = []
+        self.weapon_seq = 0
         self.smokes: List[Smoke] = []
         self.grenades: List[Grenade] = []
         self.tracers: List[dict] = []
@@ -234,6 +236,7 @@ class Match:
         # Очистка временных эффектов между раундами.
         self.smokes.clear()
         self.grenades.clear()
+        self.dropped_weapons.clear()
         self.tracers.clear()
         self.impacts.clear()
         self.blasts.clear()
@@ -443,6 +446,13 @@ class Match:
         if not isinstance(action, dict) or not player.alive:
             return
 
+        if action.get("drop") and not self.drop_weapon(player):
+            get_log().write(player.team, "drop", "нет оружия для сброса")
+        pickup = action.get("pickup")
+        if pickup is not None and pickup is not False:
+            if not self.pickup_weapon(player, pickup):
+                get_log().write(player.team, "pickup", "оружие недоступно для подбора")
+
         # --- Прицел -----------------------------------------------------
         try:
             if "aim_angle" in action and action["aim_angle"] is not None:
@@ -539,6 +549,43 @@ class Match:
     # ------------------------------------------------------------------
     # Бомба
     # ------------------------------------------------------------------
+    def drop_weapon(self, player: Player) -> bool:
+        """Перемещает оружие игрока на землю, сохраняя боезапас."""
+        if not player.has_weapon:
+            return False
+        self.weapon_seq += 1
+        self.dropped_weapons.append(DroppedWeapon(
+            self.weapon_seq, player.x, player.y, player.weapon_key, player.ammo, player.reserve
+        ))
+        player.has_weapon = False
+        player.weapon_key = DEFAULT_WEAPON
+        player.ammo = player.reserve = 0
+        player.reloading = False
+        player.reload_timer = 0.0
+        return True
+
+    def pickup_weapon(self, player: Player, selection) -> bool:
+        """Подбирает ближайшее или выбранное оружие в пределах досягаемости."""
+        if not player.alive or not (selection is True or
+                                    (type(selection) is int and selection > 0)):
+            return False
+        candidates = [
+            item for item in self.dropped_weapons
+            if (selection is True or item.id == selection)
+            and v_dist(player.pos, item.pos) <= config.WEAPON_PICKUP_RADIUS
+            and self.map.los_clear(player.pos, item.pos)
+        ]
+        if not candidates:
+            return False
+        chosen = min(candidates, key=lambda item: (v_dist(player.pos, item.pos), item.id))
+        self.dropped_weapons.remove(chosen)
+        cooldown = player.fire_timer
+        self.drop_weapon(player)
+        player.set_weapon(chosen.weapon_key)
+        player.ammo, player.reserve = chosen.ammo, chosen.reserve
+        player.fire_timer = cooldown
+        return True
+
     def drop_bomb(self, player: Player) -> None:
         player.has_bomb = False
         self.bomb.state = "dropped"

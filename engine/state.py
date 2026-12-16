@@ -151,6 +151,7 @@ class StateBuilder:
             "known_enemies": [],
             "sounds": [],
             "smokes": [],
+            "ground_weapons": [],
             "bomb": {},
             "combat": {},
             "team_messages": [],
@@ -198,7 +199,8 @@ class StateBuilder:
                 "hp": enemy.hp,
                 "armor": enemy.armor,
                 "weapon": enemy.weapon_key,
-                "weapon_name": enemy.weapon.name,
+                "weapon_name": enemy.weapon.name if enemy.has_weapon else "Нож",
+                "has_weapon": enemy.has_weapon,
                 "distance": v_dist(player.pos, enemy.pos),
                 "angle": angle_to(player.pos, enemy.pos),
                 "proximity": proximity,
@@ -281,6 +283,7 @@ class StateBuilder:
                 "has_defuse_kit": mate.has_defuse_kit,
                 "alive": mate.alive,
                 "weapon": mate.weapon_key,
+                "has_weapon": mate.has_weapon,
                 "has_bomb": mate.has_bomb,
                 "kills": mate.kills,
                 "deaths": mate.deaths,
@@ -542,7 +545,8 @@ class StateBuilder:
             "money": player.money,
             "alive": player.alive,
             "weapon": player.weapon_key,
-            "weapon_name": player.weapon.name,
+            "weapon_name": player.weapon.name if player.has_weapon else "Нож",
+            "has_weapon": player.has_weapon,
             "ammo": player.ammo,
             "reserve": player.reserve,
             "mag": player.weapon.mag,
@@ -604,6 +608,12 @@ class StateBuilder:
         state["tick"] = match.tick_count
         state["time"] = match.round_state.duration
         state["time_total"] = now
+        state["ground_weapons"] = [
+            {"id": item.id, "pos": item.pos, "weapon": item.weapon_key,
+             "ammo": item.ammo, "reserve": item.reserve}
+            for item in match.dropped_weapons
+            if not match.honest_info or self._player_visibility(player, item)[0]
+        ]
         active_smokes = [s for s in match.smokes if s.until > now]
         if match.honest_info:
             active_keys = {(s.x, s.y, s.radius, s.until) for s in active_smokes}

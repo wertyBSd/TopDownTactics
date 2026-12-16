@@ -1,9 +1,10 @@
 import unittest
+from unittest.mock import patch
 
-from engine import config, economy
+from engine import combat, config, economy
 from engine.entities import Player
 from engine.weapons import WEAPONS
-from tests.helpers import make_match, player
+from tests.helpers import make_match, player, put
 
 
 class PurchaseTests(unittest.TestCase):
@@ -135,6 +136,76 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(player_obj.weapon_key, "glock")
         self.assertEqual(player_obj.armor, 0)
         self.assertEqual(player_obj.grenades, {"he": 0, "smoke": 0, "flash": 0})
+
+
+class DroppedWeaponTests(unittest.TestCase):
+    def setUp(self):
+        self.match = make_match(team_size=2)
+        self.addCleanup(self.match.close)
+        self.owner = player(self.match, 0)
+        self.ally = player(self.match, 0, 1)
+        self.enemy = player(self.match, 1)
+        put(self.owner, 1040, 112)
+        put(self.ally, 1052, 112)
+        put(self.enemy, 624, 400)
+        self.owner.set_weapon("awp")
+        self.owner.ammo, self.owner.reserve = 2, 7
+
+    def test_drop_and_ally_pickup_preserve_ammo(self):
+        self.match._apply_action(self.owner, {"drop": True}, config.TICK_DT)
+        self.assertFalse(self.owner.has_weapon)
+        weapon = self.match.dropped_weapons[0]
+        self.assertEqual((weapon.weapon_key, weapon.ammo, weapon.reserve), ("awp", 2, 7))
+        self.match._apply_action(self.ally, {"pickup": weapon.id}, config.TICK_DT)
+        self.assertEqual((self.ally.weapon_key, self.ally.ammo, self.ally.reserve),
+                         ("awp", 2, 7))
+        self.assertTrue(self.ally.has_weapon)
+        self.assertTrue(any(item.weapon_key == "glock" for item in self.match.dropped_weapons))
+
+    def test_death_drops_weapon_and_enemy_can_pick_it_up(self):
+        put(self.enemy, 1057, 112)
+        combat.apply_damage(self.match, self.owner, 200, self.enemy)
+        weapon = self.match.dropped_weapons[0]
+        self.assertEqual((weapon.weapon_key, weapon.ammo, weapon.reserve), ("awp", 2, 7))
+        self.match._apply_action(self.enemy, {"pickup": True}, config.TICK_DT)
+        self.assertEqual((self.enemy.weapon_key, self.enemy.ammo, self.enemy.reserve),
+                         ("awp", 2, 7))
+
+    def test_out_of_range_pickup_is_rejected_and_round_clears_floor(self):
+        self.match._apply_action(self.owner, {"drop": True}, config.TICK_DT)
+        self.match._apply_action(self.enemy, {"pickup": True}, config.TICK_DT)
+        self.assertEqual(self.enemy.weapon_key, "glock")
+        self.assertEqual(len(self.match.dropped_weapons), 1)
+        self.match._start_round(2)
+        self.assertEqual(self.match.dropped_weapons, [])
+        self.assertTrue(self.owner.has_weapon)
+
+    def test_ground_weapon_is_only_visible_to_observers(self):
+        self.match._apply_action(self.owner, {"drop": True}, config.TICK_DT)
+        self.enemy.blind = 10.0
+        self.assertEqual(self.match.state_builder.build(self.enemy)["ground_weapons"], [])
+        self.ally.angle = 3.141592653589793
+        self.assertEqual(self.match.state_builder.build(self.ally)["ground_weapons"][0]["weapon"],
+                         "awp")
+
+    def test_repeated_swapping_does_not_create_ammo_or_reset_cooldown(self):
+        self.owner.fire_timer = 0.3
+        self.match._apply_action(self.owner, {"drop": True}, config.TICK_DT)
+        weapon_id = self.match.dropped_weapons[0].id
+        self.assertEqual(self.owner.ammo, 0)
+        self.assertEqual(self.owner.reserve, 0)
+        self.assertFalse(self.match.state_builder.build(self.owner)["me"]["has_weapon"])
+        self.match._apply_action(self.owner, {"pickup": weapon_id}, config.TICK_DT)
+        self.assertEqual((self.owner.ammo, self.owner.reserve), (2, 7))
+        self.assertAlmostEqual(self.owner.fire_timer, 0.3)
+        self.assertEqual(self.match.dropped_weapons, [])
+
+    def test_wall_blocks_pickup_even_within_reach(self):
+        self.match.drop_weapon(self.owner)
+        with patch.object(self.match.map, "los_clear", return_value=False):
+            self.assertFalse(self.match.pickup_weapon(self.ally, True))
+        self.assertEqual(self.ally.weapon_key, "glock")
+        self.assertEqual(len(self.match.dropped_weapons), 1)
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ class Player:
     money: int = config.START_MONEY
     alive: bool = True
     weapon_key: str = DEFAULT_WEAPON
+    has_weapon: bool = True
     ammo: int = 20
     reserve: int = 60
     reloading: bool = False
@@ -80,6 +81,7 @@ class Player:
         if key not in WEAPONS:
             return
         self.weapon_key = key
+        self.has_weapon = True
         weapon = WEAPONS[key]
         self.ammo = weapon.mag
         self.reserve = weapon.reserve
@@ -112,6 +114,8 @@ class Player:
         self.reload_timer = 0.0
         self.fire_timer = 0.0
         self.last_attacker = None
+        if not self.has_weapon:
+            self.set_weapon(DEFAULT_WEAPON)
         # Патроны пополняются каждый раунд, но оружие и броня
         # сохраняются только если игрок выжил (см. Match._start_round).
         self.ammo = self.weapon.mag
@@ -120,6 +124,7 @@ class Player:
     def strip_gear(self) -> None:
         """Сброс снаряжения после смерти."""
         self.weapon_key = DEFAULT_WEAPON
+        self.has_weapon = True
         self.ammo = WEAPONS[DEFAULT_WEAPON].mag
         self.reserve = WEAPONS[DEFAULT_WEAPON].reserve
         self.armor = 0
@@ -142,6 +147,20 @@ class Player:
             "weapon": self.weapon_key,
             "weapon_name": self.weapon.name,
         }
+
+
+@dataclass(frozen=True)
+class DroppedWeapon:
+    id: int
+    x: float
+    y: float
+    weapon_key: str
+    ammo: int
+    reserve: int
+
+    @property
+    def pos(self) -> Tuple[float, float]:
+        return (self.x, self.y)
 
 
 @dataclass

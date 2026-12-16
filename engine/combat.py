@@ -82,6 +82,7 @@ def apply_damage(
         victim.hp = 0
         if victim.has_bomb:
             match.drop_bomb(victim)
+        match.drop_weapon(victim)
         victim.strip_gear()
         if attacker is not None and attacker.side != victim.side:
             attacker.kills += 1

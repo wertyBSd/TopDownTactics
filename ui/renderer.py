@@ -321,6 +321,13 @@ class Renderer:
             draw_text(surface, self.fonts.tiny_bold, "C4", (x, y - 22),
                       (255, 190, 180), align="center", shadow=True)
 
+    def _draw_dropped_weapons(self, surface: pygame.Surface, match) -> None:
+        for item in match.dropped_weapons:
+            x, y = int(item.x), int(item.y)
+            pygame.draw.line(surface, TEXT_DIM, (x - 8, y), (x + 8, y), 3)
+            draw_text(surface, self.fonts.tiny, item.weapon_key.upper(),
+                      (x, y + 3), TEXT_DIM, align="center", shadow=True)
+
     def _draw_players(self, surface: pygame.Surface, match) -> None:
         for player in match.players:
             x, y = int(player.x), int(player.y)
@@ -351,7 +358,7 @@ class Renderer:
 
             # Оружие в руках.
             start = 4.0
-            length = 17.0
+            length = 17.0 if player.has_weapon else 9.0
             width = 3.0
             points = [
                 (x + ux * start + px * width, y + uy * start + py * width),
@@ -421,7 +428,8 @@ class Renderer:
             name = ellipsize(self.fonts.tiny_bold, player.name, 116)
             draw_text(surface, self.fonts.tiny_bold, name,
                       (x, by - 16), (238, 232, 220), align="center", shadow=True)
-            draw_text(surface, self.fonts.tiny, player.weapon.name,
+            draw_text(surface, self.fonts.tiny,
+                      player.weapon.name if player.has_weapon else "Нож",
                       (x, y + radius + 4), (194, 186, 172), align="center",
                       shadow=True)
 
@@ -649,7 +657,7 @@ class Renderer:
                 draw_text(surface, self.fonts.tiny, hp_text, (x + 2, y + 17),
                           TEXT_DIM)
                 draw_text(surface, self.fonts.tiny,
-                          f"{player.weapon.name} · {player.ammo}",
+                          f"{player.weapon.name if player.has_weapon else 'Нож'} · {player.ammo}",
                           (x + 60, y + 17), TEXT_DIM)
                 draw_text(surface, self.fonts.tiny, money,
                           (x + width - 2, y + 17), (150, 200, 140), align="right")
@@ -796,6 +804,7 @@ class Renderer:
         self._world.blit(self._cone_layer, (0, 0))
 
         self._draw_bomb(self._world, match)
+        self._draw_dropped_weapons(self._world, match)
         self._draw_players(self._world, match)
         self._draw_effects(self._world, match)
         self._present_world(surface)
