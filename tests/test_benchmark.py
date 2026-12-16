@@ -58,6 +58,7 @@ class BenchmarkTests(unittest.TestCase):
                 ]
                 self.buy_log = [{"team": first.name, "item": " ARMOR ", "ok": True}]
                 self.economy_history = []
+                self.bot_failures = []
                 self.grenades_thrown = [4, 2]
                 self.position_heatmaps = [{}, {}]
                 self.trade_kills = [0, 0]
@@ -132,6 +133,7 @@ class BenchmarkTests(unittest.TestCase):
                 ]
                 self.buy_log = []
                 self.economy_history = []
+                self.bot_failures = []
                 self.grenades_thrown = [0, 0]
                 self.position_heatmaps = [{}, {}]
                 self.trade_kills = [0, 0]
@@ -212,6 +214,40 @@ class BenchmarkTests(unittest.TestCase):
             report = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 1, 1)
         self.assertEqual(len(report["matches"][0]["economy_history"]), 1)
         self.assertIsNone(report["matches"][0]["economy_history"][0]["after_award"])
+
+    def test_benchmark_reports_failure_location_and_message(self):
+        class BrokenBot(IdleBot):
+            def update(self, state):
+                raise ValueError("invalid action")
+
+        with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2):
+            report = run_benchmark(make_spec("broken", BrokenBot), make_spec("idle"), 1, 5, 1)
+        for entry in report["matches"]:
+            self.assertIn("broken", entry["result"]["forfeits"])
+            self.assertEqual(len(entry["bot_failures"]), 1)
+            failure = entry["bot_failures"][0]
+            self.assertEqual((failure["team"], failure["player"], failure["method"]),
+                             ("broken", "broken-1", "update"))
+            self.assertEqual(failure["round"], 1)
+            self.assertGreater(failure["tick"], 0)
+            self.assertIn("ValueError: invalid action", failure["message"])
+
+    def test_benchmark_reports_setup_and_constructor_failures(self):
+        class BadSetup(IdleBot):
+            def setup(self, info):
+                raise RuntimeError("setup failed")
+
+        class BadConstructor(IdleBot):
+            def __init__(self):
+                raise RuntimeError("constructor failed")
+
+        for bot, method in ((BadSetup, "setup"), (BadConstructor, "constructor")):
+            with self.subTest(method=method):
+                report = run_benchmark(make_spec("broken", bot), make_spec("idle"), 1, 1, 1)
+                failure = report["matches"][0]["bot_failures"][0]
+                self.assertEqual(failure["method"], method)
+                self.assertIsNone(failure["round"])
+                self.assertIn("failed", failure["message"])
 
     def test_radio_statistics_count_acceptance_without_inferring_usage(self):
         def finish(match):

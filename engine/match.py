@@ -162,6 +162,22 @@ class Match:
         self.players: List[Player] = []
         self.players_by_id: Dict[int, Player] = {}
         self._create_players(team_a, team_b)
+        self.bot_failures: List[dict] = []
+        for team in self.teams:
+            for error in team.bundle.errors:
+                self.bot_failures.append({
+                    "team": team.name, "player": None,
+                    "method": "load" if team.spec.bot_class is None else "constructor",
+                    "round": None, "tick": None, "time": None, "message": error,
+                })
+            for player in team.players:
+                runner = player.runner
+                if runner is not None and (runner.total_errors or runner.timeouts):
+                    self.bot_failures.append({
+                        "team": team.name, "player": player.name, "method": "setup",
+                        "round": None, "tick": None, "time": None,
+                        "message": runner.last_error,
+                    })
 
         # Состояние мира.
         self.bomb = Bomb()
@@ -318,18 +334,27 @@ class Match:
 
     def _call_bot(self, player: Player, method: str, *args, timeout=None):
         runner = player.runner
+        errors, timeouts = runner.total_errors, runner.timeouts
         try:
-            return runner.call(method, *args, timeout=timeout)
-        except BotTimeout:
-            if not runner.timed_out:
-                raise
-            runner.dead = True
-            if not runner.timeouts:
-                runner.timeouts += 1
-            if not runner.last_error:
-                runner.last_error = f"превышен лимит в {method}()"
-            get_log().write(player.team, method, runner.last_error)
-            return None
+            try:
+                return runner.call(method, *args, timeout=timeout)
+            except BotTimeout:
+                if not runner.timed_out:
+                    raise
+                runner.dead = True
+                if not runner.timeouts:
+                    runner.timeouts += 1
+                if not runner.last_error:
+                    runner.last_error = f"превышен лимит в {method}()"
+                get_log().write(player.team, method, runner.last_error)
+                return None
+        finally:
+            if runner.total_errors > errors or runner.timeouts > timeouts:
+                self.bot_failures.append({
+                    "team": player.team, "player": player.name, "method": method,
+                    "round": self.round_no, "tick": self.tick_count, "time": self.time_total,
+                    "message": runner.last_error,
+                })
 
     # ------------------------------------------------------------------
     # Раунды
