@@ -31,7 +31,7 @@ def _paired_win_interval(wins_by_seed: List[int]) -> Optional[list[float]]:
 def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                   seed: int, seed_count: int, honest_info: bool = True,
                   scenario: Optional[Scenario] = None, mode: str = "bomb",
-                  site_policy: str = "all") -> dict:
+                  site_policy: str = "all", team_separation: bool = False) -> dict:
     """Запускает каждый seed дважды с перестановкой команд."""
     if seed_count < 1:
         raise ValueError("количество seed должно быть положительным")
@@ -56,6 +56,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
                 map_args["planted_bomb"] = scenario.planted_bomb
             if scenario and scenario.loadouts is not None:
                 map_args["loadouts"] = scenario.loadouts
+            if team_separation:
+                map_args["team_separation"] = True
             if site_policy == "random":
                 match = Match(first, second, team_size=team_size, seed=current_seed,
                               honest_info=honest_info, site_policy=site_policy, **map_args)
@@ -208,6 +210,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         "honest_info": honest_info,
         "mode": mode,
         "site_policy": site_policy,
+        "team_separation": team_separation,
         "clean_seed_pairs": len(clean_pairs),
         "summary": summary, "matches": matches,
     }

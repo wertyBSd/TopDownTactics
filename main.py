@@ -56,6 +56,7 @@ def _match_report(result: MatchResult) -> str:
         f"Seed: {result.seed}",
         f"Режим: {result.mode}",
         f"Точки: {result.site_policy}",
+        f"Расталкивание союзников: {'включено' if result.team_separation else 'выключено'}",
         f"Счёт: {result.team_names[0]} {result.score[0]} : {result.score[1]} "
         f"{result.team_names[1]}",
         f"Раундов: {result.rounds}",
@@ -106,7 +107,7 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
     started = time.perf_counter()
     match = Match(team_a, team_b, team_size=args.size, seed=args.seed,
                   honest_info=not args.legacy_info, mode=args.mode, site_policy=args.site_policy,
-                  track_stuck=args.stuck_report is not None)
+                  track_stuck=args.stuck_report is not None, team_separation=args.team_separation)
     try:
         result = match.run_to_end()
     finally:
@@ -161,7 +162,7 @@ def run_headless_tournament(specs: Sequence[TeamSpec], args: argparse.Namespace)
     started = time.perf_counter()
     tournament = Tournament(teams, team_size=args.size, seed=args.seed,
                             honest_info=not args.legacy_info, mode=args.mode,
-                            site_policy=args.site_policy)
+                            site_policy=args.site_policy, team_separation=args.team_separation)
     tournament.run_instant()
     elapsed = time.perf_counter() - started
     path = tournament.save_protocol()
@@ -201,6 +202,8 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
         mode_args = {"mode": args.mode} if args.mode != "bomb" else {}
         if args.site_policy != "all":
             mode_args["site_policy"] = args.site_policy
+        if args.team_separation:
+            mode_args["team_separation"] = True
         results = [run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
                                  honest_info=not args.legacy_info, scenario=scenario, **mode_args)
                    for scenario in scenarios]
@@ -210,6 +213,8 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
         mode_args = {"mode": args.mode} if args.mode != "bomb" else {}
         if args.site_policy != "all":
             mode_args["site_policy"] = args.site_policy
+        if args.team_separation:
+            mode_args["team_separation"] = True
         result = run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
                                honest_info=not args.legacy_info, **mode_args)
         summary = result["summary"]
@@ -229,14 +234,18 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
     return 0
 
 
-def run_gui(honest_info: bool = True, mode: str = "bomb", site_policy: str = "all") -> int:
+def run_gui(honest_info: bool = True, mode: str = "bomb", site_policy: str = "all",
+            team_separation: bool = False) -> int:
     try:
         from ui.app import run_gui as launch
     except ImportError as exc:  # pygame отсутствует
         print("Не удалось запустить интерфейс:", exc, file=sys.stderr)
         print("Установите pygame:  pip install pygame-ce", file=sys.stderr)
         return 2
-    if mode == "bomb" and site_policy == "all":
+    if team_separation:
+        launch(honest_info=honest_info, mode=mode, site_policy=site_policy,
+               team_separation=True)
+    elif mode == "bomb" and site_policy == "all":
         launch(honest_info=honest_info)
     elif site_policy == "all":
         launch(honest_info=honest_info, mode=mode)
@@ -280,6 +289,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="режим игры: бомба, спасение заложника или сопровождение VIP")
     parser.add_argument("--site-policy", choices=("all", "random"), default="all",
                         help="все точки или одна случайная в каждом раунде режима бомбы")
+    parser.add_argument("--team-separation", action="store_true",
+                        help="включить мягкое расталкивание союзников")
     return parser
 
 
@@ -308,6 +319,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_headless_tournament(specs, args)
     if args.bench:
         return run_headless_benchmark(specs, args)
+    if args.team_separation:
+        return run_gui(honest_info=not args.legacy_info, mode=args.mode,
+                       site_policy=args.site_policy, team_separation=True)
     if args.mode == "bomb" and args.site_policy == "all":
         return run_gui(honest_info=not args.legacy_info)
     if args.site_policy == "all":

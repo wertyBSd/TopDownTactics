@@ -12,11 +12,14 @@ import main
 from engine import bot_api as api
 from engine import config
 from engine import physics
-from engine.entities import Player
+from engine import round as round_rules
+from engine.entities import FireZone, Player
 from engine.loader import TeamSpec
 from engine.map import GameMap
 from engine.match import Match
-from tests.helpers import IdleBot
+from engine.tournament import Tournament
+from engine.benchmark import run_benchmark
+from tests.helpers import IdleBot, make_spec, put
 
 
 class NavigationClearanceTests(unittest.TestCase):
@@ -91,6 +94,99 @@ class AntiStuckPhysicsTests(unittest.TestCase):
             physics.move_player(p, self.map, (0.7, -0.7), 1 / 60)
             self.assertTrue(self.map.walkable_circle(p.x, p.y))
         self.assertGreater(math.hypot(p.x - 373.0, p.y - 395.0), 20.0)
+
+    def test_teammate_separation_is_bounded_and_ignores_enemies(self):
+        first = self._player(200, 400)
+        second = Player(pid=1, name="ally", team="alpha", team_index=0, index=1,
+                        x=200, y=400)
+        enemy = Player(pid=2, name="enemy", team="beta", team_index=1, index=0,
+                       x=200, y=400)
+        dt = 1 / 60
+        moved = physics.separate_teammates([enemy, second, first], self.map, dt)
+        self.assertEqual(moved, {0, 1})
+        self.assertEqual(enemy.pos, (200, 400))
+        for ally in (first, second):
+            self.assertLessEqual(math.dist(ally.pos, (200, 400)),
+                                 config.TEAM_SEPARATION_SPEED * dt + 1e-8)
+        for _ in range(60):
+            physics.separate_teammates([first, second, enemy], self.map, dt)
+        self.assertGreaterEqual(math.dist(first.pos, second.pos), 2 * config.PLAYER_RADIUS - 1e-6)
+        self.assertEqual(physics.separate_teammates([first, second, enemy], self.map, dt), set())
+
+    def test_teammate_separation_respects_walls(self):
+        first = self._player(373, 400)
+        second = Player(pid=1, name="ally", team="alpha", team_index=0, index=1,
+                        x=373, y=400)
+        self.assertTrue(self.map.walkable_circle(*first.pos))
+        for _ in range(30):
+            physics.separate_teammates([first, second], self.map, 1 / 60)
+            self.assertTrue(self.map.walkable_circle(*first.pos))
+            self.assertTrue(self.map.walkable_circle(*second.pos))
+
+    def test_teammate_separation_does_not_push_into_fire(self):
+        first = self._player(200, 400)
+        second = Player(pid=1, name="ally", team="alpha", team_index=0, index=1,
+                        x=200, y=400)
+        fire = FireZone(210, 400, 6, 10, 0, 0, config.ATTACK)
+        old_distance = math.dist(second.pos, fire.pos)
+        physics.separate_teammates([first, second], self.map, 1 / 60, [fire])
+        self.assertGreaterEqual(math.dist(second.pos, fire.pos), old_distance)
+
+    def test_match_separation_is_opt_in_and_interrupts_plant(self):
+        class Planter(IdleBot):
+            def update(self, state):
+                return {"plant": True}
+
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), patch.object(config, "BOT_THINK_INTERVAL", 1):
+                match = Match(make_spec("alpha", Planter), make_spec("beta"), team_size=2,
+                              seed=5, team_separation=enabled)
+                self.addCleanup(match.close)
+                first, second = match.teams[0].players
+                put(first, *match.map.sites[0].pos)
+                put(second, *match.map.sites[0].pos)
+                first.has_bomb, second.has_bomb = True, False
+                match.bomb.reset(first.pid, first.pos)
+                match.round_state.phase = round_rules.LIVE
+                match.tick()
+                self.assertEqual(match.state_builder.build(first)["rules"]["team_separation"], enabled)
+                self.assertEqual(match.result().to_dict()["team_separation"], enabled)
+                if enabled:
+                    self.assertNotEqual(first.pos, second.pos)
+                    self.assertEqual(first.plant_progress, 0)
+                else:
+                    self.assertEqual(first.pos, second.pos)
+                    self.assertGreater(first.plant_progress, 0)
+
+    def test_forced_movement_cancels_defuse_even_without_valid_action(self):
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1, seed=5)
+        self.addCleanup(match.close)
+        defender = match.teams[1].players[0]
+        defender.is_defusing = True
+        defender.defuse_progress = 2
+        match.bomb.state = "planted"
+        match.bomb.defuse_progress = 2
+        match._apply_action(defender, None, config.TICK_DT, forced_move=True)
+        self.assertTrue(defender.moving)
+        self.assertFalse(defender.is_defusing)
+        self.assertEqual(match.bomb.defuse_progress, 0)
+
+    def test_separation_setting_reaches_launchers_and_reports(self):
+        specs = [make_spec("alpha"), make_spec("beta")]
+        tournament = Tournament(specs, team_size=1, seed=5, team_separation=True)
+        self.addCleanup(tournament.close)
+        tournament.step()
+        self.assertTrue(tournament.match.team_separation)
+        with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
+                            ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+            report = run_benchmark(*specs, team_size=1, seed=5, seed_count=1,
+                                   team_separation=True)
+        self.assertTrue(report["team_separation"])
+        self.assertTrue(all(entry["result"]["team_separation"] for entry in report["matches"]))
+        with patch.object(main, "discover_bots", return_value=specs), \
+             patch.object(main, "run_gui", return_value=0) as gui:
+            self.assertEqual(main.main(["--team-separation"]), 0)
+        self.assertTrue(gui.call_args.kwargs["team_separation"])
 
 
 class StuckReportTests(unittest.TestCase):

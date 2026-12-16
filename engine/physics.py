@@ -6,7 +6,7 @@ import math
 from typing import Optional, Sequence, Tuple
 
 from . import config
-from .entities import FireZone, Grenade
+from .entities import FireZone, Grenade, Player
 from .geometry import segment_circle_intersects, v_dist, v_norm
 from .map import GameMap
 
@@ -54,6 +54,36 @@ def _fire_path_clear(game_map: GameMap, start, end, radius: float,
         elif segment_circle_intersects(start, end, fire.pos, blocked_radius):
             return False
     return True
+
+
+def separate_teammates(players: Sequence[Player], game_map: GameMap, dt: float,
+                        fires: Sequence[FireZone] = ()) -> set[int]:
+    """Медленно раздвигает пересекающихся союзников, не проходя сквозь стены."""
+    alive = sorted((player for player in players if player.alive), key=lambda player: player.pid)
+    budget = {player.pid: max(0.0, config.TEAM_SEPARATION_SPEED * dt) for player in alive}
+    moved = set()
+    for index, first in enumerate(alive):
+        for second in alive[index + 1:]:
+            if first.team_index != second.team_index:
+                continue
+            dx, dy = second.x - first.x, second.y - first.y
+            distance = math.hypot(dx, dy)
+            overlap = 2 * config.PLAYER_RADIUS - distance
+            if overlap <= 0:
+                continue
+            direction = (dx / distance, dy / distance) if distance > 1e-9 else (1.0, 0.0)
+            for player, other, sign in ((first, second, -1), (second, first, 1)):
+                step = min(overlap / 2, budget[player.pid])
+                if step <= 0:
+                    continue
+                old = player.pos
+                x, y = move_circle(game_map, *old, sign * direction[0] * step,
+                                   sign * direction[1] * step, config.PLAYER_RADIUS, fires)
+                if v_dist((x, y), other.pos) > v_dist(old, other.pos) + 1e-9:
+                    player.x, player.y = x, y
+                    budget[player.pid] -= v_dist(old, player.pos)
+                    moved.add(player.pid)
+    return moved
 
 
 def move_grenade(grenade: Grenade, game_map: GameMap, dt: float) -> Optional[Tuple[float, float]]:

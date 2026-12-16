@@ -13,6 +13,7 @@ from tests.helpers import make_match, make_spec
 class MapInputTests(unittest.TestCase):
     def setUp(self):
         self.app = App.__new__(App)
+        self.app.team_separation = False
         self.app._present_scale = 1.0
         self.app._present_offset = (0, 0)
 

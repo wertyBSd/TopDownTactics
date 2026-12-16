@@ -68,6 +68,7 @@ class MatchResult:
     forfeits: Dict[str, List[str]] = field(default_factory=dict)
     mode: str = "bomb"
     site_policy: str = "all"
+    team_separation: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -81,6 +82,7 @@ class MatchResult:
             "forfeits": self.forfeits,
             "mode": self.mode,
             "site_policy": self.site_policy,
+            "team_separation": self.team_separation,
         }
 
 
@@ -100,6 +102,7 @@ class Match:
         planted_bomb: Optional[ScenarioBomb] = None,
         loadouts: Optional[Tuple[ScenarioLoadout, ScenarioLoadout]] = None,
         track_stuck: bool = False,
+        team_separation: bool = False,
     ):
         if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
@@ -120,6 +123,7 @@ class Match:
             raise ValueError("Некорректное стартовое снаряжение")
         self.loadouts = loadouts
         self.stuck_tracker = StuckTracker() if track_stuck else None
+        self.team_separation = bool(team_separation)
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
@@ -270,6 +274,7 @@ class Match:
             forfeits={name: list(reasons) for name, reasons in self.forfeits.items()},
             mode=self.mode,
             site_policy=self.site_policy,
+            team_separation=self.team_separation,
         )
 
     def _finish_bot_failures(self) -> bool:
@@ -610,8 +615,11 @@ class Match:
             actions.append((player, action))
         if self._finish_bot_failures():
             return
+        displaced = (physics.separate_teammates(
+            self.players, self.map, dt, [fire for fire in self.fires if fire.until > self.time])
+            if self.team_separation else set())
         for player, action in actions:
-            self._apply_action(player, action, dt)
+            self._apply_action(player, action, dt, forced_move=player.pid in displaced)
         # Разминирование идёт, только пока кто-то его держит.
         if not self._defusing_this_tick and self.bomb.state == "planted":
             self.bomb.defuse_progress = 0.0
@@ -619,7 +627,15 @@ class Match:
     # ------------------------------------------------------------------
     # Действия
     # ------------------------------------------------------------------
-    def _apply_action(self, player: Player, action, dt: float) -> None:
+    def _apply_action(self, player: Player, action, dt: float, forced_move: bool = False) -> None:
+        if forced_move:
+            player.moving = True
+            player.plant_progress = 0.0
+            player.is_planting = False
+            if player.is_defusing:
+                self.bomb.defuse_progress = 0.0
+                player.defuse_progress = 0.0
+                player.is_defusing = False
         if not isinstance(action, dict) or not player.alive:
             return
 
@@ -672,7 +688,7 @@ class Match:
         if self.stuck_tracker is not None:
             self.stuck_tracker.observe(player, self.round_no, self.time_total, dt,
                                        attempted, moved, start)
-        player.moving = moved > 0.05
+        player.moving = moved > 0.05 or forced_move
         step_volume = min(1.0, moved / (dt * config.BASE_SPEED)) if dt > 0 else 0.0
         audible_step = player.moving and (
             not self.honest_info or step_volume >= config.STEP_MIN_SPEED_MULT

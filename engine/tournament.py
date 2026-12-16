@@ -134,6 +134,7 @@ class Tournament:
         honest_info: bool = True,
         mode: str = "bomb",
         site_policy: str = "all",
+        team_separation: bool = False,
     ):
         if len(teams) < 2:
             raise ValueError("для турнира нужно минимум две команды")
@@ -148,6 +149,7 @@ class Tournament:
         self.honest_info = bool(honest_info)
         self.mode = mode
         self.site_policy = site_policy
+        self.team_separation = bool(team_separation)
         self.seed = int(seed if seed is not None else int(time.time()) % 1_000_000)
         self.fixtures: List[Fixture] = make_round_robin(self.teams)
         self.index = 0
@@ -189,6 +191,7 @@ class Tournament:
             honest_info=self.honest_info,
             mode=self.mode,
             site_policy=self.site_policy,
+            team_separation=self.team_separation,
         )
         self.match_finished = False
         self.intermission = 0.0
@@ -344,6 +347,7 @@ class Tournament:
             f"Формат: round-robin (каждый с каждым), BO1, до {config.WINS_TO_WIN} побед, "
             f"максимум {config.MATCH_MAX_ROUNDS} раундов",
             f"Состав команд: {self.team_size} бота",
+            f"Расталкивание союзников: {'включено' if self.team_separation else 'выключено'}",
             "",
             "РЕЗУЛЬТАТЫ МАТЧЕЙ",
         ]
