@@ -154,8 +154,8 @@ def ray_end(game_map, x: float, y: float, angle: float, distance: float) -> Tupl
     step_c = 1 if dx > 0 else -1
     step_r = 1 if dy > 0 else -1
     inf = float("inf")
-    t_max_x = (((c + 1) * TILE - x) / dx) if abs(dx) > 1e-9 else inf
-    t_max_y = (((r + 1) * TILE - y) / dy) if abs(dy) > 1e-9 else inf
+    t_max_x = (((c + (1 if dx > 0 else 0)) * TILE - x) / dx) if abs(dx) > 1e-9 else inf
+    t_max_y = (((r + (1 if dy > 0 else 0)) * TILE - y) / dy) if abs(dy) > 1e-9 else inf
     t_delta_x = abs(TILE / dx) if abs(dx) > 1e-9 else inf
     t_delta_y = abs(TILE / dy) if abs(dy) > 1e-9 else inf
     t = 0.0
@@ -325,6 +325,18 @@ class Renderer:
             else:
                 pygame.draw.rect(surface, color, rect)
                 pygame.draw.rect(surface, (80, 72, 58), rect, 2)
+
+    def _draw_hostage(self, surface: pygame.Surface, match) -> None:
+        hostage = match.hostage
+        if hostage is None:
+            return
+        zone = tuple(int(value) for value in match.map.defense_spawns[0])
+        pygame.draw.circle(surface, GOOD, zone, int(config.HOSTAGE_RESCUE_RADIUS), 2)
+        if not hostage.rescued:
+            offset = 12 if hostage.carrier is not None else 0
+            pos = (int(hostage.x + offset), int(hostage.y + offset))
+            pygame.draw.circle(surface, (245, 215, 120), pos, 7)
+            pygame.draw.circle(surface, (60, 50, 30), pos, 7, 1)
 
     def _draw_bomb(self, surface: pygame.Surface, match) -> None:
         bomb = match.bomb
@@ -848,6 +860,7 @@ class Renderer:
         self._world.blit(self._cone_layer, (0, 0))
 
         self._draw_bomb(self._world, match)
+        self._draw_hostage(self._world, match)
         self._draw_dropped_weapons(self._world, match)
         self._draw_players(self._world, match)
         self._draw_effects(self._world, match)

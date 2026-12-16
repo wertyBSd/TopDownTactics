@@ -189,6 +189,18 @@ class DroppedWeapon:
 
 
 @dataclass
+class Hostage:
+    x: float
+    y: float
+    carrier: Optional[int] = None
+    rescued: bool = False
+
+    @property
+    def pos(self) -> Tuple[float, float]:
+        return (self.x, self.y)
+
+
+@dataclass
 class Bomb:
     """Состояние бомбы в раунде."""
 

@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import pygame
 
 from ui.app import App
-from ui.renderer import MAP_H, MAP_W, Renderer
+from ui.renderer import MAP_H, MAP_W, Renderer, ray_end
 from engine.loader import TeamSpec
 from tests.helpers import make_match, make_spec
 
@@ -45,6 +45,7 @@ class MapInputTests(unittest.TestCase):
 
     def test_match_and_tournament_receive_information_mode(self):
         self.app.honest_info = False
+        self.app.mode = "hostage"
         self.app.team_size = 3
         self.app.match = None
         self.app.tournament = None
@@ -53,10 +54,12 @@ class MapInputTests(unittest.TestCase):
         with patch("ui.app.Match") as match:
             self.app._start_match(Mock(), Mock(), seed=4)
             self.assertFalse(match.call_args.kwargs["honest_info"])
+            self.assertEqual(match.call_args.kwargs["mode"], "hostage")
         self.app.match = None
         with patch("ui.app.Tournament") as tournament:
             self.app._start_tournament()
             self.assertFalse(tournament.call_args.kwargs["honest_info"])
+            self.assertEqual(tournament.call_args.kwargs["mode"], "hostage")
 
     def test_failed_bot_can_be_selected(self):
         broken = TeamSpec("broken", Path("broken.py"), load_error="import failed")
@@ -96,6 +99,16 @@ class MapInputTests(unittest.TestCase):
         surface.fill((0, 0, 0))
         renderer._draw_doors(surface, match)
         self.assertEqual(surface.get_at(probe)[:3], (0, 0, 0))
+
+    def test_vision_ray_does_not_hit_wall_behind_start(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        end = ray_end(match.map, 210, 176, 3.141592653589793, 2)
+        self.assertAlmostEqual(end[0], 208)
+        self.assertAlmostEqual(end[1], 176)
+        end = ray_end(match.map, 176, 210, -3.141592653589793 / 2, 2)
+        self.assertAlmostEqual(end[0], 176)
+        self.assertAlmostEqual(end[1], 208)
 
 
 if __name__ == "__main__":

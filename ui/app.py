@@ -39,7 +39,7 @@ from ui.renderer import (
 
 
 class App:
-    def __init__(self, honest_info: bool = True) -> None:
+    def __init__(self, honest_info: bool = True, mode: str = "bomb") -> None:
         pygame.init()
         pygame.display.set_caption("Top-Down Tactics — Верона: боты против ботов")
         self.canvas = pygame.Surface((SCREEN_W, SCREEN_H))
@@ -49,6 +49,7 @@ class App:
         self.clock = pygame.time.Clock()
         self.renderer = Renderer()
         self.honest_info = bool(honest_info)
+        self.mode = mode
         self.running = True
         self.fullscreen = False
         self.window_size = (SCREEN_W, SCREEN_H)
@@ -206,7 +207,7 @@ class App:
                   (SCREEN_W // 2, 192), TEXT_FAINT, align="center")
         info_mode = "новая (частичная)" if self.honest_info else "прежняя"
         draw_text(self.screen, self.renderer.fonts.tiny,
-                  f"Модель информации: {info_mode}",
+                  f"Модель информации: {info_mode} · Режим: {self.mode}",
                   (SCREEN_W // 2, 220), TEXT_DIM, align="center")
 
         x, w, h = 190, 460, 66
@@ -228,7 +229,7 @@ class App:
             "Каждый .py-файл в папке bots/ — отдельная команда.",
             "Боты получают только то, что видят и слышат: конус обзора,",
             "стены, дым и звуки выстрелов. Ошибка или зависание бота",
-            "не ломает матч — виновник стоит раунд и пишется в лог.",
+            "не ломает матч — виновная команда проигрывает матч.",
             "Формат: до 11 побед, максимум 20 раундов, смена сторон",
             "после 10-го. 10:10 — честная ничья.",
             "Матч считается фиксированными тиками, поэтому результат",
@@ -451,7 +452,7 @@ class App:
             self.match.close()
         self.match = Match(team_a, team_b, team_size=self.team_size,
                            seed=seed if seed is not None else random.randrange(1, 10 ** 9),
-                           honest_info=self.honest_info)
+                           honest_info=self.honest_info, mode=self.mode)
         self.tournament = None
         self.screen_name = "match"
         self.speed = 1
@@ -472,7 +473,7 @@ class App:
         self.tournament_specs = list(self.tournament_selection)
         self.tournament = Tournament(self.tournament_specs,
                                      team_size=self.team_size,
-                                     honest_info=self.honest_info)
+                                     honest_info=self.honest_info, mode=self.mode)
         self.screen_name = "tournament"
         self.speed = 1
         self.paused = False
@@ -782,5 +783,5 @@ class App:
             pygame.quit()
 
 
-def run_gui(honest_info: bool = True) -> None:
-    App(honest_info=honest_info).run()
+def run_gui(honest_info: bool = True, mode: str = "bomb") -> None:
+    App(honest_info=honest_info, mode=mode).run()

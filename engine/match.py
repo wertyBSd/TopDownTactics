@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import combat, config, economy, physics, round as round_rules
-from .entities import Bomb, Decoy, DroppedWeapon, FireZone, Grenade, Player
+from .entities import Bomb, Decoy, DroppedWeapon, FireZone, Grenade, Hostage, Player
 from .geometry import angle_to, circle_rect_overlap, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
 from .map import GameMap, Smoke, default_covers, default_doors
@@ -64,6 +64,7 @@ class MatchResult:
     seed: int
     round_history: List[dict] = field(default_factory=list)
     forfeits: Dict[str, List[str]] = field(default_factory=dict)
+    mode: str = "bomb"
 
     def to_dict(self) -> dict:
         return {
@@ -75,6 +76,7 @@ class MatchResult:
             "seed": self.seed,
             "round_history": self.round_history,
             "forfeits": self.forfeits,
+            "mode": self.mode,
         }
 
 
@@ -88,11 +90,18 @@ class Match:
         bot_timeout: float = config.BOT_CALL_TIMEOUT,
         honest_info: bool = True,
         game_map: Optional[GameMap] = None,
+        mode: str = "bomb",
     ):
+        if mode not in ("bomb", "hostage"):
+            raise ValueError(f"Неизвестный режим: {mode}")
+        self.mode = mode
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
                     GameMap(doors=default_doors(), covers=default_covers()))
+        if mode == "hostage" and (not self.map.sites or
+                not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS)):
+            raise ValueError("Точка появления заложника недоступна")
         self.team_size = int(team_size)
         self.bot_timeout = bot_timeout
         # Честная информация: звук — направление, зрение не шарится
@@ -110,6 +119,7 @@ class Match:
 
         # Состояние мира.
         self.bomb = Bomb()
+        self.hostage: Optional[Hostage] = None
         self.dropped_weapons: List[DroppedWeapon] = []
         self.weapon_seq = 0
         self.smokes: List[Smoke] = []
@@ -215,6 +225,7 @@ class Match:
             seed=self.seed,
             round_history=history,
             forfeits={name: list(reasons) for name, reasons in self.forfeits.items()},
+            mode=self.mode,
         )
 
     def _finish_bot_failures(self) -> bool:
@@ -298,10 +309,16 @@ class Match:
 
         attack_team = self.teams[0] if self.teams[0].side == config.ATTACK else self.teams[1]
         attackers = [p for p in attack_team.players if p.alive]
-        carrier = self.rng.choice(attackers) if attackers else None
+        carrier = self.rng.choice(attackers) if attackers and self.mode == "bomb" else None
         for player in self.players:
             player.has_bomb = False
-        if carrier is not None:
+        if self.mode == "hostage":
+            if not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS):
+                raise ValueError("Точка появления заложника недоступна после сброса карты")
+            self.hostage = Hostage(*self.map.sites[0].pos)
+            self.bomb.reset(None)
+            self.bomb.state = "inactive"
+        elif carrier is not None:
             carrier.has_bomb = True
             self.bomb.reset(carrier.pid, carrier.pos)
         else:
@@ -466,8 +483,11 @@ class Match:
             if self.finished:
                 return
             combat.update_grenades(self, dt)
-            self._pickup_bomb()
-            round_rules.tick_bomb(self, dt)
+            if self.mode == "hostage":
+                self._update_hostage()
+            else:
+                self._pickup_bomb()
+                round_rules.tick_bomb(self, dt)
             winner = round_rules.resolve_winner(self, state)
             if winner is not None and state.phase == round_rules.LIVE:
                 self._finish_round(*winner)
@@ -609,6 +629,9 @@ class Match:
             except (TypeError, ValueError, IndexError, KeyError, OverflowError) as exc:
                 get_log().write(player.team, "throw", f"неверные параметры броска: {exc}")
 
+        if action.get("rescue") and not self._pickup_hostage(player):
+            get_log().write(player.team, "rescue", "заложник недоступен")
+
         # --- Бомба ------------------------------------------------------
         want_plant = bool(action.get("plant")) and not action.get("cancel_plant")
         want_defuse = bool(action.get("defuse")) or bool(action.get("defuse_tap"))
@@ -645,6 +668,31 @@ class Match:
     # ------------------------------------------------------------------
     # Бомба
     # ------------------------------------------------------------------
+    def _pickup_hostage(self, player: Player) -> bool:
+        hostage = self.hostage
+        if (self.mode != "hostage" or hostage is None or hostage.rescued or
+                hostage.carrier is not None or player.side != config.DEFENSE or
+                not player.alive or v_dist(player.pos, hostage.pos) > config.HOSTAGE_INTERACT_RADIUS or
+                not self.map.los_clear(player.pos, hostage.pos, self.smokes)):
+            return False
+        hostage.carrier = player.pid
+        hostage.x, hostage.y = player.pos
+        return True
+
+    def _update_hostage(self) -> None:
+        hostage = self.hostage
+        if hostage is None or hostage.carrier is None:
+            return
+        carrier = self.player_by_id(hostage.carrier)
+        if carrier is None:
+            raise RuntimeError("Не найден сопровождающий заложника")
+        hostage.x, hostage.y = carrier.pos
+        if not carrier.alive:
+            hostage.carrier = None
+        elif (v_dist(carrier.pos, self.map.defense_spawns[0]) <= config.HOSTAGE_RESCUE_RADIUS
+              and self.map.los_clear(carrier.pos, self.map.defense_spawns[0])):
+            hostage.rescued = True
+
     def _act_on_door(self, player: Player, door_id, action: str) -> bool:
         if not isinstance(door_id, str):
             return False

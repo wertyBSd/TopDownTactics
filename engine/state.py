@@ -262,7 +262,7 @@ class StateBuilder:
         state["view_range"] = player.view_range
         state["api_version"] = 2 if match.honest_info else 1
         state["rules"] = {
-            "honest_info": match.honest_info, "headshots": True,
+            "honest_info": match.honest_info, "headshots": True, "mode": match.mode,
             "grenade_limit": config.GRENADE_LIMIT,
             "grenade_types": list(GRENADES),
             "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,
@@ -283,6 +283,22 @@ class StateBuilder:
             "defuse_kit_mult": config.DEFUSE_KIT_MULT,
             "armor_absorb": config.ARMOR_ABSORB,
         }
+        hostage = match.hostage
+        if hostage is None:
+            state["hostage"] = None
+        else:
+            visible = (not match.honest_info or hostage.carrier == player.pid or
+                       self._player_visibility(player, hostage)[0])
+            state["hostage"] = {
+                "spawn": match.map.sites[0].pos,
+                "rescue_zone": match.map.defense_spawns[0],
+                "rescue_radius": config.HOSTAGE_RESCUE_RADIUS,
+                "interact_radius": config.HOSTAGE_INTERACT_RADIUS,
+                "visible": visible,
+                "pos": hostage.pos if visible else None,
+                "carrier_id": hostage.carrier if visible else None,
+                "rescued": hostage.rescued,
+            }
         my_team = match.teams[player.team_index]
         enemy_team = match.teams[1 - player.team_index]
 

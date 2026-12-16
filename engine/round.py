@@ -18,6 +18,7 @@ REASON_LABELS = {
     "time": "время истекло",
     "bomb_exploded": "бомба взорвана",
     "bomb_defused": "бомба разминирована",
+    "hostage_rescued": "заложник спасён",
 }
 
 
@@ -160,6 +161,20 @@ def tick_bomb(match, dt: float) -> None:
 
 def resolve_winner(match, state: RoundState) -> Optional[Tuple[str, str]]:
     """Возвращает ``(сторона-победитель, причина)`` или ``None``."""
+    if match.mode == "hostage":
+        if match.hostage is None:
+            raise RuntimeError("Заложник не создан")
+        if match.hostage.rescued:
+            return config.DEFENSE, "hostage_rescued"
+        attackers = sum(1 for p in match.players if p.side == config.ATTACK and p.alive)
+        defenders = sum(1 for p in match.players if p.side == config.DEFENSE and p.alive)
+        if defenders == 0:
+            return config.ATTACK, "elimination"
+        if attackers == 0:
+            return config.DEFENSE, "elimination"
+        if state.time_left <= 0:
+            return config.ATTACK, "time"
+        return None
     bomb = match.bomb
     if bomb.state == "exploded":
         return config.ATTACK, "bomb_exploded"

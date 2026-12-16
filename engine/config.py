@@ -89,6 +89,8 @@ DOOR_INTERACT_RADIUS = 48.0
 DOOR_HEALTH = 80.0
 WINDOW_HEALTH = 20.0
 WINDOW_DAMAGE_MULT = 0.85
+HOSTAGE_INTERACT_RADIUS = 34.0
+HOSTAGE_RESCUE_RADIUS = 34.0
 COVER_MATERIALS = {
     "wood": {"health": 70.0, "damage_mult": 0.65},
     "plaster": {"health": 45.0, "damage_mult": 0.8},

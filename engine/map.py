@@ -443,8 +443,8 @@ class GameMap:
         step_c = 1 if dx > 0 else -1
         step_r = 1 if dy > 0 else -1
         inf = float("inf")
-        t_max_x = (((c + 1) * TILE - x0) / dx) if abs(dx) > 1e-9 else inf
-        t_max_y = (((r + 1) * TILE - y0) / dy) if abs(dy) > 1e-9 else inf
+        t_max_x = (((c + (1 if dx > 0 else 0)) * TILE - x0) / dx) if abs(dx) > 1e-9 else inf
+        t_max_y = (((r + (1 if dy > 0 else 0)) * TILE - y0) / dy) if abs(dy) > 1e-9 else inf
         t_delta_x = abs(TILE / dx) if abs(dx) > 1e-9 else inf
         t_delta_y = abs(TILE / dy) if abs(dy) > 1e-9 else inf
 

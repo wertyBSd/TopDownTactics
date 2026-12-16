@@ -54,6 +54,7 @@ def _match_report(result: MatchResult) -> str:
         "МАТЧ TOP-DOWN TACTICS",
         f"Дата: {time.strftime('%d.%m.%Y %H:%M')}",
         f"Seed: {result.seed}",
+        f"Режим: {result.mode}",
         f"Счёт: {result.team_names[0]} {result.score[0]} : {result.score[1]} "
         f"{result.team_names[1]}",
         f"Раундов: {result.rounds}",
@@ -99,7 +100,7 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
 
     started = time.perf_counter()
     match = Match(team_a, team_b, team_size=args.size, seed=args.seed,
-                  honest_info=not args.legacy_info)
+                  honest_info=not args.legacy_info, mode=args.mode)
     result = match.run_to_end()
     elapsed = time.perf_counter() - started
     match.close()
@@ -137,7 +138,7 @@ def run_headless_tournament(specs: Sequence[TeamSpec], args: argparse.Namespace)
           f"по {args.size} бота в команде.")
     started = time.perf_counter()
     tournament = Tournament(teams, team_size=args.size, seed=args.seed,
-                            honest_info=not args.legacy_info)
+                            honest_info=not args.legacy_info, mode=args.mode)
     tournament.run_instant()
     elapsed = time.perf_counter() - started
     path = tournament.save_protocol()
@@ -163,18 +164,23 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
         try:
             scenarios = load_scenarios(Path(args.bench_scenarios))
             for scenario in scenarios:
-                scenario.create_map(args.size)
+                game_map = scenario.create_map(args.size)
+                if (args.mode == "hostage" and
+                        not game_map.walkable_circle(*game_map.sites[0].pos, config.PLAYER_RADIUS)):
+                    raise ValueError(f"{scenario.name}: точка заложника недоступна")
         except (OSError, ValueError) as exc:
             print(f"Ошибка набора сценариев: {exc}", file=sys.stderr)
             return 2
+        mode_args = {"mode": args.mode} if args.mode != "bomb" else {}
         results = [run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
-                                 honest_info=not args.legacy_info, scenario=scenario)
+                                 honest_info=not args.legacy_info, scenario=scenario, **mode_args)
                    for scenario in scenarios]
         result = {"format_version": 1, "scenarios": results}
         summary = {item["scenario"]: item["summary"] for item in results}
     else:
+        mode_args = {"mode": args.mode} if args.mode != "bomb" else {}
         result = run_benchmark(team_a, team_b, args.size, seed, args.bench_seeds,
-                               honest_info=not args.legacy_info)
+                               honest_info=not args.legacy_info, **mode_args)
         summary = result["summary"]
     config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -192,14 +198,17 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
     return 0
 
 
-def run_gui(honest_info: bool = True) -> int:
+def run_gui(honest_info: bool = True, mode: str = "bomb") -> int:
     try:
         from ui.app import run_gui as launch
     except ImportError as exc:  # pygame отсутствует
         print("Не удалось запустить интерфейс:", exc, file=sys.stderr)
         print("Установите pygame:  pip install pygame-ce", file=sys.stderr)
         return 2
-    launch(honest_info=honest_info)
+    if mode == "bomb":
+        launch(honest_info=honest_info)
+    else:
+        launch(honest_info=honest_info, mode=mode)
     return 0
 
 
@@ -229,6 +238,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="фиксированный seed для воспроизводимости")
     parser.add_argument("--legacy-info", action="store_true",
                         help="использовать прежнюю модель информации")
+    parser.add_argument("--mode", choices=("bomb", "hostage"), default="bomb",
+                        help="режим игры: бомба или спасение заложника")
     return parser
 
 
@@ -251,7 +262,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_headless_tournament(specs, args)
     if args.bench:
         return run_headless_benchmark(specs, args)
-    return run_gui(honest_info=not args.legacy_info)
+    if args.mode == "bomb":
+        return run_gui(honest_info=not args.legacy_info)
+    return run_gui(honest_info=not args.legacy_info, mode=args.mode)
 
 
 if __name__ == "__main__":

@@ -73,6 +73,13 @@ class LineOfSightTests(unittest.TestCase):
     def test_clear_in_open_room(self):
         self.assertTrue(self.map.los_clear((1008, 144), (1072, 144)))
 
+    def test_reverse_direction_inside_tile_does_not_visit_adjacent_wall(self):
+        for start, end in (((210.85, 163.83), (208, 176)),
+                           ((176, 210), (176, 208))):
+            with self.subTest(start=start, end=end):
+                self.assertTrue(self.map.los_clear(start, end))
+                self.assertTrue(self.map.los_clear(end, start))
+
     def test_blocked_by_wall(self):
         self.assertFalse(self.map.los_clear((1008, 144), (752, 400)))
 
@@ -80,6 +87,7 @@ class LineOfSightTests(unittest.TestCase):
         # Деревянный забор в центре: прострел возможен, обзор — нет.
         self.assertEqual(self.map.tile_at(700, 400), 2)
         self.assertFalse(self.map.los_clear((624, 400), (752, 400)))
+        self.assertFalse(self.map.los_clear((752, 400), (624, 400)))
 
     def test_ray_hits_reports_penetrable(self):
         hits = self.map.ray_hits((624, 400), (752, 400))
