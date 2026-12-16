@@ -21,6 +21,7 @@ from engine.match import Match
 from engine.sandbox import BotTimeout
 from engine.scenarios import Scenario
 from engine.tournament import Tournament
+from engine.trace import DecisionLogWriter, TraceWriter
 from ui import flags, i18n, renderer
 from ui.renderer import (
     BAD,
@@ -51,6 +52,7 @@ class App:
                  map_pool: Optional[Sequence[Scenario]] = None) -> None:
         pygame.init()
         self.language = i18n.load_language()
+        self.match_logging, self.log_tournaments = i18n.load_logging_settings()
         pygame.display.set_caption(self.tr("caption"))
         self.canvas = pygame.Surface((SCREEN_W, SCREEN_H))
         self.display = pygame.display.set_mode((SCREEN_W, SCREEN_H),
@@ -306,7 +308,9 @@ class App:
         self._button(pygame.Rect(x, 352, w, h), self.tr("tournament_menu"),
                      self._goto_tournament_setup, enabled=len(self.bots) >= 2,
                      color=(58, 64, 96))
-        self._button(pygame.Rect(x, 434, w, h), self.tr("exit"), self._quit,
+        self._button(pygame.Rect(x, 434, w, h), self.tr("settings"),
+                     self._goto_settings, color=(58, 64, 82))
+        self._button(pygame.Rect(x, 516, w, h), self.tr("exit"), self._quit,
                      color=(76, 48, 48))
 
         card = pygame.Rect(730, 250, 690, 360)
@@ -343,6 +347,63 @@ class App:
                   (SCREEN_W // 2, SCREEN_H - 26), TEXT_DIM, align="center")
         self._draw_language_selector()
         self._draw_toast()
+
+    def draw_settings(self) -> None:
+        self.screen.blit(self._background, (0, 0))
+        self._screen_header(self.tr("settings"), self.tr("settings_subtitle"))
+        panel = pygame.Rect(300, 180, 1000, 420)
+        pygame.draw.rect(self.screen, (22, 25, 33), panel, border_radius=14)
+        pygame.draw.rect(self.screen, (52, 58, 74), panel, 2, border_radius=14)
+        mode_label = self.tr(f"logging_{self.match_logging}")
+        self._button(
+            pygame.Rect(350, 235, 900, 72),
+            self.tr("logging_mode", mode=mode_label),
+            self._cycle_match_logging,
+            color=(52, 70, 90),
+        )
+        tournament_state = self.tr("enabled" if self.log_tournaments else "disabled")
+        self._button(
+            pygame.Rect(350, 335, 900, 72),
+            self.tr("logging_tournaments", state=tournament_state),
+            self._toggle_tournament_logging,
+            color=(52, 70, 90),
+        )
+        for index, line in enumerate(renderer.wrap_text(
+                self.renderer.fonts.body, self.tr("logging_description"), 880)):
+            draw_text(self.screen, self.renderer.fonts.body, line,
+                      (360, 445 + index * 28), TEXT_DIM)
+        draw_text(self.screen, self.renderer.fonts.small,
+                  self.tr("logging_folder", path=str(config.REPORTS_DIR)),
+                  (360, 535), TEXT)
+        self._button(pygame.Rect(350, 630, 220, 58), self.tr("back"),
+                     self._back_to_menu, color=(58, 64, 82))
+        self._draw_toast()
+
+    def _goto_settings(self) -> None:
+        self.screen_name = "settings"
+        self._buttons = []
+
+    def _save_logging_settings(self, mode: str, log_tournaments: bool) -> None:
+        try:
+            i18n.save_logging_settings(mode, log_tournaments)
+        except (OSError, ValueError) as exc:
+            self._toast(self.tr("save_error", error=exc))
+            return
+        self.match_logging = mode
+        self.log_tournaments = log_tournaments
+        self._buttons = []
+
+    def _cycle_match_logging(self) -> None:
+        modes = i18n.LOGGING_MODES
+        current = getattr(self, "match_logging", "off")
+        next_mode = modes[(modes.index(current) + 1) % len(modes)]
+        self._save_logging_settings(next_mode, getattr(self, "log_tournaments", True))
+
+    def _toggle_tournament_logging(self) -> None:
+        self._save_logging_settings(
+            getattr(self, "match_logging", "off"),
+            not getattr(self, "log_tournaments", True),
+        )
 
     def _goto_match_setup(self) -> None:
         self.screen_name = "match_setup"
@@ -531,12 +592,25 @@ class App:
 
     def _start_match(self, team_a: TeamSpec, team_b: TeamSpec,
                      seed: Optional[int] = None) -> None:
+        match_seed = seed if seed is not None else random.randrange(1, 10 ** 9)
+        try:
+            trace = self._open_match_log(team_a, team_b, match_seed)
+        except OSError as exc:
+            self._toast(self.tr("save_error", error=exc))
+            return
+        try:
+            match = Match(team_a, team_b, team_size=self.team_size,
+                          seed=match_seed, honest_info=self.honest_info, mode=self.mode,
+                          site_policy=self.site_policy, team_separation=self.team_separation,
+                          trace=trace)
+        except Exception:
+            if trace is not None:
+                trace.close()
+            raise
         if self.match is not None:
+            self._finalize_match_log(self.match)
             self.match.close()
-        self.match = Match(team_a, team_b, team_size=self.team_size,
-                           seed=seed if seed is not None else random.randrange(1, 10 ** 9),
-                           honest_info=self.honest_info, mode=self.mode,
-                           site_policy=self.site_policy, team_separation=self.team_separation)
+        self.match = match
         self.tournament = None
         self.screen_name = "match"
         self.speed = 1
@@ -552,6 +626,7 @@ class App:
         if self.tournament is not None:
             self.tournament.close()
         if self.match is not None:
+            self._finalize_match_log(self.match)
             self.match.close()
             self.match = None
         self.tournament_specs = list(self.tournament_selection)
@@ -560,13 +635,42 @@ class App:
                                      honest_info=self.honest_info, mode=self.mode,
                                      site_policy=self.site_policy,
                                      team_separation=self.team_separation,
-                                     map_pool=self.map_pool)
+                                     map_pool=self.map_pool,
+                                     trace_factory=(
+                                         self._open_match_log
+                                         if (getattr(self, "match_logging", "off") != "off"
+                                             and getattr(self, "log_tournaments", True))
+                                         else None
+                                     ))
         self.screen_name = "tournament"
         self.speed = 1
         self.paused = False
         self._accumulator = 0.0
         self._buttons = []
         self.renderer.reset_camera()
+
+    def _open_match_log(self, team_a: TeamSpec, team_b: TeamSpec,
+                        seed: int) -> Optional[TraceWriter]:
+        mode = getattr(self, "match_logging", "off")
+        if mode == "off":
+            return None
+        config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        suffix = 0
+        while True:
+            path = config.REPORTS_DIR / (
+                f"match_{stamp}_{seed}_{mode}_{suffix}.jsonl"
+            )
+            try:
+                stream = path.open("x", encoding="utf-8")
+                break
+            except FileExistsError:
+                suffix += 1
+        writer = (DecisionLogWriter(stream, close_stream=True)
+                  if mode == "decisions" else TraceWriter(stream, close_stream=True))
+        writer.path = path
+        self._toast(self.tr("logging_started", path=path.name))
+        return writer
 
     # ------------------------------------------------------------------
     # Продвижение симуляции
@@ -576,26 +680,46 @@ class App:
             return self.tr("instant")
         return f"{self.speed}×"
 
+    def _finalize_match_log(self, match: Match) -> None:
+        if (match.trace is None or not match.finished
+                or getattr(match, "_trace_result_written", False)):
+            return
+        path = getattr(match.trace, "path", None)
+        try:
+            match.write_trace_result()
+        except (OSError, ValueError) as exc:
+            self._toast(self.tr("save_error", error=exc))
+            return
+        if path is not None:
+            self._toast(self.tr("logging_saved", path=path.name))
+
     def _advance_match(self, real_dt: float) -> None:
         match = self.match
-        if match is None or match.finished or self.paused:
+        if match is None:
+            return
+        if match.finished:
+            self._finalize_match_log(match)
+            return
+        if self.paused:
             return
         try:
             if self.speed == "instant":
                 deadline = time.perf_counter() + 0.035
                 while not match.finished and time.perf_counter() < deadline:
                     match.tick()
-                return
-            self._accumulator += max(0.0, real_dt) * float(self.speed)
-            ticks = int(self._accumulator / config.TICK_DT)
-            if ticks <= 0:
-                return
-            ticks = min(ticks, config.MAX_TICKS_PER_FRAME)
-            self._accumulator -= ticks * config.TICK_DT
-            for _ in range(ticks):
-                if match.finished:
-                    break
-                match.tick()
+            else:
+                self._accumulator += max(0.0, real_dt) * float(self.speed)
+                ticks = int(self._accumulator / config.TICK_DT)
+                if ticks <= 0:
+                    return
+                ticks = min(ticks, config.MAX_TICKS_PER_FRAME)
+                self._accumulator -= ticks * config.TICK_DT
+                for _ in range(ticks):
+                    if match.finished:
+                        break
+                    match.tick()
+            if match.finished:
+                self._finalize_match_log(match)
         except BotTimeout:  # бот не должен ронять интерфейс
             self._toast(self.tr("bot_timeout"))
 
@@ -607,6 +731,10 @@ class App:
             tournament.update(real_dt, self.speed)
         except BotTimeout:
             self._toast(self.tr("bot_timeout"))
+        except OSError as exc:
+            self._toast(self.tr("save_error", error=exc))
+            self._close_run()
+            self.screen_name = "menu"
 
     # ------------------------------------------------------------------
     # Экран матча и турнира
@@ -760,6 +888,8 @@ class App:
                 self.screen_name = "menu"
             elif name in ("match_setup", "tournament_setup"):
                 self.screen_name = "menu"
+            elif name == "settings":
+                self._back_to_menu()
             else:
                 self.running = False
             return
@@ -771,6 +901,8 @@ class App:
             elif key == pygame.K_t:
                 if len(self.bots) >= 2:
                     self._goto_tournament_setup()
+            elif key == pygame.K_s:
+                self._goto_settings()
             return
 
         if name == "match_setup":
@@ -823,6 +955,7 @@ class App:
 
     def _close_run(self) -> None:
         if self.match is not None:
+            self._finalize_match_log(self.match)
             self.match.close()
             self.match = None
         if self.tournament is not None:
@@ -863,6 +996,8 @@ class App:
             self.draw_match_setup()
         elif self.screen_name == "tournament_setup":
             self.draw_tournament_setup()
+        elif self.screen_name == "settings":
+            self.draw_settings()
         elif self.screen_name == "match":
             self.draw_match()
         elif self.screen_name == "tournament":

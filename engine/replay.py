@@ -141,6 +141,8 @@ def verify_replay(path: Path) -> dict:
         if header.get("type") != "header" or type(header.get("format_version")) is not int \
                 or header["format_version"] != 1:
             raise ReplayError("ожидался заголовок JSONL версии 1")
+        if header.get("kind") not in (None, "replay"):
+            raise ReplayError("журнал содержит решения ботов, а не полный реплей")
         world_version = header.get("world_snapshots")
         if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3, 4, 5, 6, 7, 8, 9)):
             raise ReplayError("неизвестная версия снимков мира")

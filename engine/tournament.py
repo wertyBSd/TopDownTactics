@@ -10,13 +10,14 @@ import random
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 from . import config
 from .loader import TeamSpec, instantiate_team
 from .match import Match, MatchResult
 from .sandbox import BotTimeout, get_log
 from .scenarios import Scenario
+from .trace import TraceWriter
 
 
 class _MapVetoFailure(Exception):
@@ -151,6 +152,9 @@ class Tournament:
         site_policy: str = "all",
         team_separation: bool = False,
         map_pool: Optional[Sequence[Scenario]] = None,
+        trace_factory: Optional[
+            Callable[[TeamSpec, TeamSpec, int], Optional[TraceWriter]]
+        ] = None,
     ):
         if len(teams) < 2:
             raise ValueError("для турнира нужно минимум две команды")
@@ -177,6 +181,7 @@ class Tournament:
         self.site_policy = site_policy
         self.team_separation = bool(team_separation)
         self.map_pool = list(map_pool) if map_pool is not None else None
+        self.trace_factory = trace_factory
         self.seed = int(seed if seed is not None else int(time.time()) % 1_000_000)
         self.fixtures: List[Fixture] = make_round_robin(self.teams)
         self.index = 0
@@ -237,17 +242,25 @@ class Tournament:
                 map_args["planted_bomb"] = scenario.planted_bomb
             if scenario.loadouts is not None:
                 map_args["loadouts"] = scenario.loadouts
-        self.match = Match(
-            fixture.team_a,
-            fixture.team_b,
-            team_size=self.team_size,
-            seed=match_seed,
-            honest_info=self.honest_info,
-            mode=self.mode,
-            site_policy=self.site_policy,
-            team_separation=self.team_separation,
-            **map_args,
-        )
+        trace = (self.trace_factory(fixture.team_a, fixture.team_b, match_seed)
+                 if self.trace_factory is not None else None)
+        try:
+            self.match = Match(
+                fixture.team_a,
+                fixture.team_b,
+                team_size=self.team_size,
+                seed=match_seed,
+                honest_info=self.honest_info,
+                mode=self.mode,
+                site_policy=self.site_policy,
+                team_separation=self.team_separation,
+                trace=trace,
+                **map_args,
+            )
+        except Exception:
+            if trace is not None:
+                trace.close()
+            raise
         self.match_finished = False
         self.intermission = 0.0
 
@@ -321,6 +334,7 @@ class Tournament:
     def _record_finish(self) -> None:
         if self.match is None or self.current is None or self.current.played:
             return
+        self.match.write_trace_result()
         result = self.match.result()
         self.current.result = result
         self._apply_result(self.current)

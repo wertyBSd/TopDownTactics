@@ -1,3 +1,22 @@
+# Top-Down Tactics v1.0.1
+
+## Fixes and additions
+
+- Fix a navigation failure near wall corners that could leave bots stationary
+  despite an available route.
+- Add local settings for decision logs and full replays, with separate control
+  for tournament matches. Logging is off by default.
+- Add `--feedback-report` and a streaming `--analyze-losses` report. The latter
+  separates recorded outcomes from suspicious behavior and supports interrupted
+  full replays. Logs and reports remain local.
+- Add `aegis_bot`, an initial bomb-mode bot with planting, defusing, bomb
+  search, and response to enemy defuse sounds. Its strength is not yet proven:
+  it lost both sides of a one-seed benchmark against `scripted_strong_bot`.
+
+The existing limitations listed for v1.0.0 still apply.
+
+---
+
 # Top-Down Tactics v1.0.0
 
 The first release of a deterministic top-down tactical game where Python bots

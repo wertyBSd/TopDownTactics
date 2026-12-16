@@ -5,3 +5,4 @@ venv/
 logs/*.log
 reports/*.txt
 reports/*.json
+reports/*.jsonl

@@ -42,6 +42,17 @@ class LocalizationTests(unittest.TestCase):
                 with self.assertWarns(RuntimeWarning):
                     self.assertEqual(i18n.load_language(path), "en")
 
+    def test_logging_preferences_preserve_the_language_setting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            self.assertEqual(i18n.load_logging_settings(path), ("off", True))
+            i18n.save_language("ru", path)
+            i18n.save_logging_settings("decisions", False, path)
+            self.assertEqual(i18n.load_language(path), "ru")
+            self.assertEqual(i18n.load_logging_settings(path), ("decisions", False))
+            with self.assertRaises(ValueError):
+                i18n.save_logging_settings("unknown", True, path)
+
     def test_events_are_localized_without_mutating_engine_data(self):
         events = [
             ({"type": "round", "text": "Раунд 2: закупка"}, "Round 2: buy phase"),
@@ -116,6 +127,32 @@ class LocalizationTests(unittest.TestCase):
         self.assertIn("read-only", app.notice)
         self.assertFalse(app._language_menu_open)
 
+    def test_settings_screen_persists_logging_choices(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            with patch("ui.i18n.settings_path", return_value=path):
+                app = App()
+                try:
+                    self.assertEqual((app.match_logging, app.log_tournaments),
+                                     ("off", True))
+                    app._cycle_match_logging()
+                    app._toggle_tournament_logging()
+                    self.assertEqual(i18n.load_logging_settings(path),
+                                     ("decisions", False))
+                    app.screen_name = "settings"
+                    app.draw()
+                finally:
+                    app._close_run()
+                    pygame.quit()
+
+    def test_finished_match_finalizes_its_log(self):
+        app = App.__new__(App)
+        app.match = type("FinishedMatch", (), {"finished": True})()
+        app.paused = False
+        with patch.object(app, "_finalize_match_log") as finalize:
+            app._advance_match(0.0)
+        finalize.assert_called_once_with(app.match)
+
     def test_screens_render_in_every_language(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch("ui.i18n.settings_path", return_value=Path(directory) / "settings.json"):
@@ -127,7 +164,8 @@ class LocalizationTests(unittest.TestCase):
                     with self.subTest(language=code):
                         app.language = code
                         app.renderer.set_language(code)
-                        for screen in ("menu", "match_setup", "tournament_setup", "match"):
+                        for screen in ("menu", "settings", "match_setup",
+                                       "tournament_setup", "match"):
                             app.screen_name = screen
                             app.draw()
                         app.renderer.draw_tournament_final(app.screen, tournament)

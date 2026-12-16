@@ -1,6 +1,7 @@
 """Тесты навигации и антизастревания."""
 
 import contextlib
+import copy
 import io
 import math
 import tempfile
@@ -58,6 +59,30 @@ class NavigationClearanceTests(unittest.TestCase):
                             (a, b))
         # Путь не должен идти напрямую сквозь угол стены (384, 352)-(448, 384).
         self.assertGreater(len(path), 1)
+
+    def test_recorded_corner_route_reaches_site_without_cutting_wall(self):
+        state = copy.deepcopy(self.state)
+        state["walls"].append({"x": 192, "y": 192, "w": 32, "h": 32})
+        state["nav"][6][6] = 0
+        start = (288.5762545788415, 214.98999966145615)
+        goal = (208.0, 176.0)
+        path = api.find_path(state, start, goal)
+        self.assertTrue(path)
+        self.assertEqual(path[-1], goal)
+        for a, b in zip([start] + path, path):
+            self.assertTrue(api.walk_clear(state, a, b, api.PATH_CLEARANCE), (a, b))
+
+        actor = Player(pid=0, name="p", team="alpha", team_index=0, index=0,
+                       x=start[0], y=start[1])
+        navigator = api.Navigator(repath_interval=1.0, arrive=16.0)
+        for tick in range(600):
+            state["me"]["pos"] = actor.pos
+            state["time_total"] = tick * config.TICK_DT
+            move = navigator.direction(state, goal)
+            physics.move_player(actor, self.match.map, move, config.TICK_DT)
+            if api.dist(actor.pos, goal) < 20:
+                break
+        self.assertLess(api.dist(actor.pos, goal), 20)
 
 
 class AntiStuckPhysicsTests(unittest.TestCase):

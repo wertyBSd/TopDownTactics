@@ -78,9 +78,50 @@ def world_snapshot(match, version: int = 9) -> dict:
 
 
 class TraceWriter:
-    def __init__(self, stream: TextIO) -> None:
+    kind = "replay"
+
+    def __init__(self, stream: TextIO, close_stream: bool = False) -> None:
         self.stream = stream
+        self.close_stream = close_stream
+        self.path = None
 
     def write(self, event_type: str, **fields) -> None:
         entry = {"type": event_type, **fields}
         self.stream.write(json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n")
+
+    def close(self) -> None:
+        if self.close_stream and not self.stream.closed:
+            self.stream.close()
+
+
+class DecisionLogWriter(TraceWriter):
+    """Записывает вызовы ботов без покадровых снимков мира."""
+
+    kind = "decisions"
+
+    def __init__(self, stream: TextIO, close_stream: bool = False) -> None:
+        super().__init__(stream, close_stream)
+        self.pending = {}
+
+    def write(self, event_type: str, **fields) -> None:
+        if event_type == "world":
+            return
+        if event_type == "header":
+            fields["kind"] = self.kind
+            fields["world_snapshots"] = 0
+        elif event_type == "call":
+            self.pending.setdefault(_decision_key(fields), []).append(fields)
+        elif event_type == "return":
+            key = _decision_key(fields)
+            calls = self.pending.get(key)
+            if not calls:
+                raise ValueError("ответ бота в журнале не имеет соответствующего вызова")
+            calls.pop(0)
+            if not calls:
+                del self.pending[key]
+            fields.pop("state_after", None)
+        super().write(event_type, **fields)
+
+
+def _decision_key(fields: dict) -> tuple:
+    return fields.get("tick"), fields.get("round"), fields.get("player"), fields.get("method")

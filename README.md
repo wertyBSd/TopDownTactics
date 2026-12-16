@@ -112,6 +112,8 @@ python main.py --bench-ladder random_bot greedy_bot turtle_bot rusher_bot --seed
 | `--stuck-report [PATH]` | Report movement attempts without progress for `--match` |
 | `--trace PATH` | Save JSONL observations and bot responses for `--match` |
 | `--verify-trace PATH` | Replay a trace and verify observations and result |
+| `--feedback-report TRACE` | Build a local analysis package from a completed trace |
+| `--analyze-losses TRACE` | Stream a report on lost rounds |
 | `--tournament` | Run a round-robin tournament |
 | `--tournament-maps PATH` | JSON map pool for tournament or GUI pick/ban |
 | `--teams A,B,C` | Select tournament teams |
@@ -157,6 +159,28 @@ and checks world snapshots, observations, call order, and result, using the
 same engine version and settings. Creation errors and errors/timeouts during
 calls are replayed; a late asynchronous timeout outside a call might not be.
 Interrupted traces lack `result`; bot responses must be JSON serializable.
+
+The GUI's **Settings** screen controls automatic local match logs: **Off**
+(default), **Bot decisions** (exact observations, responses, runtime status,
+and result), or **Full replay** (also records every world tick and supports
+`--verify-trace`). Tournament matches can be included separately. Logs are
+written to `reports/`; no data is sent anywhere. Use
+`python main.py --feedback-report reports/match_....jsonl` to turn a completed
+log into a local JSON package for review. Decision logs omit per-tick world
+snapshots and cannot be verified as full replays. Their `duration_ms` measures
+time spent inside each bot method; the feedback package summarizes `update`
+call mean, p95, and maximum. Compare that timing with the returned movement
+action and subsequent positions to distinguish slow decisions from blocked
+movement.
+
+`python main.py --analyze-losses reports\match_....jsonl` streams a new
+`.losses.json` beside the trace without overwriting existing files. Round
+outcomes are separate from suspicious episodes sampled about once per game
+second; inactivity and movement without progress do not prove a loss's cause.
+For interrupted full replays only rounds completed in the last snapshot count;
+interrupted decision logs cannot establish completed rounds. `aegis_bot` targets
+the bomb mode; compare improvements against the same opponents and seeds on
+both sides.
 
 In `--mode hostage`, CT escorts a hostage from the first site to the CT spawn
 zone; T wins on timeout. In `--mode vip`, T escorts the selected VIP to the

@@ -19,6 +19,8 @@ from typing import List, Optional, Sequence
 
 from engine import config
 from engine.benchmark import run_benchmark, run_ladder
+from engine.feedback import save_feedback_report
+from engine.loss_analysis import save_loss_analysis
 from engine.loader import TeamSpec, discover_bots
 from engine.match import Match, MatchResult
 from engine.replay import verify_replay
@@ -138,7 +140,7 @@ def run_headless_match(specs: Sequence[TeamSpec], args: argparse.Namespace) -> i
         stack.callback(match.close)
         result = match.run_to_end()
         if trace is not None:
-            trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+            match.write_trace_result()
     elapsed = time.perf_counter() - started
 
     if args.stuck_report is not None:
@@ -338,6 +340,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="записать наблюдения и ответы ботов в новый JSONL-файл")
     parser.add_argument("--verify-trace", metavar="PATH",
                         help="воспроизвести JSONL-журнал и проверить наблюдения и итог")
+    parser.add_argument("--feedback-report", metavar="TRACE",
+                        help="собрать локальный JSON-пакет для анализа завершённого матча")
+    parser.add_argument("--analyze-losses", metavar="TRACE",
+                        help="проанализировать проигранные раунды по журналу матча")
     parser.add_argument("--tournament", action="store_true",
                         help="провести круговой турнир в консоли")
     parser.add_argument("--tournament-maps", metavar="PATH",
@@ -372,6 +378,27 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.feedback_report or args.analyze_losses:
+        if (args.list_bots or args.match or args.tournament or args.bench or args.bench_ladder or
+                args.stuck_report is not None or args.trace is not None or
+                args.verify_trace or (args.feedback_report and args.analyze_losses) or
+                args.bench_scenarios or args.bench_suite or
+                args.tournament_maps or args.teams or args.seed is not None or
+                args.legacy_info or args.team_separation or args.mode != "bomb" or
+                args.site_policy != "all" or args.size != config.DEFAULT_TEAM_SIZE or
+                args.bench_seeds != 20):
+            print("Отчёт нельзя совмещать с другими режимами.", file=sys.stderr)
+            return 2
+        try:
+            if args.feedback_report:
+                path = save_feedback_report(Path(args.feedback_report))
+            else:
+                path = save_loss_analysis(Path(args.analyze_losses))
+        except (OSError, ValueError) as exc:
+            print(f"Ошибка отчёта: {exc}", file=sys.stderr)
+            return 2
+        print(f"Отчёт: {path}")
+        return 0
     if args.verify_trace:
         if (args.list_bots or args.match or args.tournament or args.bench or args.bench_ladder or
                 args.stuck_report is not None or args.trace is not None or

@@ -97,6 +97,8 @@ python main.py --bench-ladder random_bot greedy_bot turtle_bot rusher_bot --seed
 | `--stuck-report [PATH]` | 为 `--match` 报告未取得进展的移动 |
 | `--trace PATH` | 为 `--match` 保存 JSONL 观察和机器人响应 |
 | `--verify-trace PATH` | 重放轨迹并验证观察与结果 |
+| `--feedback-report TRACE` | 从已完成的记录生成本地分析包 |
+| `--analyze-losses TRACE` | 流式生成失利回合报告 |
 | `--tournament` | 运行循环赛 |
 | `--tournament-maps PATH` | 用于循环赛或 GUI 选图/禁图的 JSON 地图池 |
 | `--teams A,B,C` | 选择循环赛队伍 |
@@ -134,6 +136,22 @@ python main.py --bench-ladder random_bot greedy_bot turtle_bot rusher_bot --seed
 机器人即可重放，并以相同的引擎版本和设置检查世界快照、观察、调用顺序和结果。
 创建错误以及调用期间的错误/超时可重放；调用之外较晚出现的异步超时可能无法
 重放。中断的轨迹没有 `result`；机器人响应必须可序列化为 JSON。
+
+GUI 的**设置**页面可选择自动本地记录：**关闭**（默认）、**机器人决策**
+（精确观察、响应、运行状态和结果）或**完整回放**（另存每个世界时间步，
+支持 `--verify-trace`）。锦标赛比赛记录可单独开关。文件保存在 `reports/`，
+不会发送到外部。运行
+`python main.py --feedback-report reports/match_....jsonl` 可生成本地 JSON
+分析包。决策记录不含逐时间步世界快照，不能作为完整回放验证。
+其中的 `duration_ms` 表示机器人方法本身的执行时间；反馈包会汇总
+`update` 调用的平均值、p95 和最大值。结合移动指令与后续位置，可区分
+决策缓慢和移动受阻。
+
+`python main.py --analyze-losses reports\match_....jsonl` 在记录旁流式生成新的
+`.losses.json`，不覆盖现有文件。回合结果与约每游戏秒采样的可疑事件分开；
+不行动或移动无进展不能证明失利原因。中断的完整回放只统计最后快照中已完成的
+回合，中断的决策记录则无法确定已完成的回合。`aegis_bot` 面向爆破模式；
+使用相同对手、种子及双方阵营比较其改进。
 
 `--mode hostage` 中，CT 从第一个目标点将人质护送至 CT 出生区；超时则 T 胜。
 `--mode vip` 中，T 将选定的 VIP 护送至第一个目标点；VIP 死亡或超时则 CT 胜。

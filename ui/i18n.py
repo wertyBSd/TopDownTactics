@@ -18,6 +18,7 @@ LANGUAGES = {
     "fr": "Français",
     "es": "Español",
 }
+LOGGING_MODES = ("off", "decisions", "full")
 
 # Each row follows the order of LANGUAGES; placeholders are shared by all entries.
 _ROWS = {
@@ -39,6 +40,19 @@ _ROWS = {
     "tournament": ("Tournament", "Турнир", "锦标赛", "トーナメント", "Turnier", "Tournoi", "Torneo"),
     "tournament_menu": ("Tournament (round-robin)", "Турнир (каждый с каждым)", "锦标赛（循环赛）", "トーナメント（総当たり）", "Turnier (jeder gegen jeden)", "Tournoi (toutes rondes)", "Torneo (todos contra todos)"),
     "exit": ("Exit", "Выход", "退出", "終了", "Beenden", "Quitter", "Salir"),
+    "settings": ("Settings", "Настройки", "设置", "設定", "Einstellungen", "Paramètres", "Ajustes"),
+    "settings_subtitle": ("Match logging and diagnostics", "Журналы матчей и диагностика", "比赛记录与诊断", "試合ログと診断", "Matchprotokolle und Diagnose", "Journaux de match et diagnostic", "Registros y diagnóstico de partidas"),
+    "logging_mode": ("Battle logs: {mode}", "Журналирование матчей: {mode}", "比赛日志：{mode}", "試合ログ：{mode}", "Spielprotokolle: {mode}", "Journaux de match : {mode}", "Registros de partida: {mode}"),
+    "logging_off": ("Off", "Выключено", "关闭", "オフ", "Aus", "Désactivé", "Desactivado"),
+    "logging_decisions": ("Bot decisions", "Решения ботов", "机器人决策", "ボットの判断", "Bot-Entscheidungen", "Décisions des bots", "Decisiones de bots"),
+    "logging_full": ("Full replay", "Полный реплей", "完整回放", "完全リプレイ", "Vollständiges Replay", "Replay complet", "Repetición completa"),
+    "logging_tournaments": ("Record tournament matches: {state}", "Записывать матчи турниров: {state}", "记录锦标赛比赛：{state}", "大会の試合を記録：{state}", "Turnierspiele aufzeichnen: {state}", "Enregistrer les matchs de tournoi : {state}", "Registrar partidas de torneo: {state}"),
+    "enabled": ("On", "Да", "开", "はい", "Ein", "Oui", "Sí"),
+    "disabled": ("Off", "Нет", "关", "いいえ", "Aus", "Non", "No"),
+    "logging_description": ("Bot decisions saves each bot's exact observation, response, runtime status and match result. Full replay also saves every world tick and supports --verify-trace; it uses more disk space.", "«Решения ботов» сохраняет точные наблюдения, ответы, ошибки ботов и итог матча. «Полный реплей» дополнительно записывает каждый тик мира и поддерживает --verify-trace, но занимает больше места.", "“机器人决策”保存机器人收到的观察、响应、运行状态和比赛结果。“完整回放”还保存每个世界时间步并支持 --verify-trace，但占用更多磁盘空间。", "「ボットの判断」は観測、応答、実行状態、試合結果を保存します。「完全リプレイ」は各ワールド更新も保存し、--verify-trace に対応しますが、より多くのディスク容量を使います。", "Bot-Entscheidungen speichert Beobachtung, Antwort, Laufzeitstatus und Ergebnis. Das vollständige Replay speichert zusätzlich jeden Welttick und unterstützt --verify-trace, benötigt aber mehr Speicherplatz.", "Décisions des bots enregistre les observations, réponses, états d'exécution et résultats. Le replay complet enregistre aussi chaque tick du monde et prend en charge --verify-trace, mais utilise plus d'espace disque.", "Decisiones de bots guarda observaciones, respuestas, estado de ejecución y resultado. La repetición completa también guarda cada tick del mundo y admite --verify-trace, pero ocupa más espacio."),
+    "logging_folder": ("Folder: {path}", "Папка: {path}", "文件夹：{path}", "フォルダー：{path}", "Ordner: {path}", "Dossier : {path}", "Carpeta: {path}"),
+    "logging_started": ("Recording match to {path}", "Запись матча: {path}", "正在记录比赛：{path}", "試合を記録中：{path}", "Spiel wird aufgezeichnet: {path}", "Enregistrement du match : {path}", "Grabando partida: {path}"),
+    "logging_saved": ("Match log saved: {path}", "Журнал матча сохранён: {path}", "比赛日志已保存：{path}", "試合ログを保存：{path}", "Spielprotokoll gespeichert: {path}", "Journal enregistré : {path}", "Registro guardado: {path}"),
     "how": ("HOW IT WORKS", "КАК ЭТО РАБОТАЕТ", "游戏说明", "遊び方", "SO FUNKTIONIERT'S", "COMMENT ÇA MARCHE", "CÓMO FUNCIONA"),
     "help_bot": ("Each .py file in bots/ is a team.", "Каждый .py-файл в папке bots/ — отдельная команда.", "bots/ 中每个 .py 文件都是一支队伍。", "bots/ 内の .py ファイルがそれぞれチームです。", "Jede .py-Datei in bots/ ist ein Team.", "Chaque fichier .py dans bots/ est une équipe.", "Cada archivo .py en bots/ es un equipo."),
     "help_info": ("Bots see and hear only what their view and sounds reveal.", "Боты знают только то, что видят и слышат.", "机器人只能获取视野和声音提供的信息。", "ボットが得る情報は視界と音に限られます。", "Bots wissen nur, was sie sehen und hören.", "Les bots ne savent que ce qu'ils voient et entendent.", "Los bots solo conocen lo que ven y oyen."),
@@ -48,7 +62,7 @@ _ROWS = {
     "loaded": ("Teams loaded: {count}", "Загружено команд: {count}", "已加载队伍：{count}", "読み込んだチーム：{count}", "Geladene Teams: {count}", "Équipes chargées : {count}", "Equipos cargados: {count}"),
     "failed": ("Failed to load: {names}", "Не загрузились: {names}", "加载失败：{names}", "読み込み失敗：{names}", "Nicht geladen: {names}", "Échec du chargement : {names}", "No se pudieron cargar: {names}"),
     "need_bots": ("Add at least two bots to bots/ and restart.", "Положите минимум два бота в папку bots/ и перезапустите.", "请将至少两个机器人放入 bots/ 并重启。", "bots/ に2つ以上のボットを追加して再起動してください。", "Mindestens zwei Bots in bots/ ablegen und neu starten.", "Ajoutez au moins deux bots dans bots/ puis redémarrez.", "Añade al menos dos bots a bots/ y reinicia."),
-    "menu_hint": ("ENTER — match · T — tournament · F11 — fullscreen · ESC — exit", "ENTER — матч · T — турнир · F11 — полный экран · ESC — выход", "ENTER — 比赛 · T — 锦标赛 · F11 — 全屏 · ESC — 退出", "ENTER — 試合 · T — 大会 · F11 — 全画面 · ESC — 終了", "ENTER — Spiel · T — Turnier · F11 — Vollbild · ESC — Ende", "ENTRÉE — match · T — tournoi · F11 — plein écran · ÉCHAP — quitter", "ENTER — partida · T — torneo · F11 — pantalla completa · ESC — salir"),
+    "menu_hint": ("ENTER — match · T — tournament · S — settings · F11 — fullscreen · ESC — exit", "ENTER — матч · T — турнир · S — настройки · F11 — полный экран · ESC — выход", "ENTER — 比赛 · T — 锦标赛 · S — 设置 · F11 — 全屏 · ESC — 退出", "ENTER — 試合 · T — 大会 · S — 設定 · F11 — 全画面 · ESC — 終了", "ENTER — Spiel · T — Turnier · S — Einstellungen · F11 — Vollbild · ESC — Ende", "ENTRÉE — match · T — tournoi · S — paramètres · F11 — plein écran · ÉCHAP — quitter", "ENTER — partida · T — torneo · S — ajustes · F11 — pantalla completa · ESC — salir"),
     "match_intro": ("Select two teams: the first attacks (T), the second defends (CT).", "Выберите две команды: первая атакует (T), вторая защищается (CT).", "选择两支队伍：第一支进攻（T），第二支防守（CT）。", "2チームを選択：1番目は攻撃（T）、2番目は防衛（CT）。", "Zwei Teams wählen: Das erste greift an (T), das zweite verteidigt (CT).", "Choisissez deux équipes : la première attaque (T), la seconde défend (CT).", "Elige dos equipos: el primero ataca (T), el segundo defiende (CT)."),
     "team_attack": ("TEAM 1 · T / ATTACK", "КОМАНДА 1 · T / АТАКА", "队伍 1 · T / 进攻", "チーム1 · T / 攻撃", "TEAM 1 · T / ANGRIFF", "ÉQUIPE 1 · T / ATTAQUE", "EQUIPO 1 · T / ATAQUE"),
     "team_defense": ("TEAM 2 · CT / DEFENSE", "КОМАНДА 2 · CT / ЗАЩИТА", "队伍 2 · CT / 防守", "チーム2 · CT / 防衛", "TEAM 2 · CT / VERTEIDIGUNG", "ÉQUIPE 2 · CT / DÉFENSE", "EQUIPO 2 · CT / DEFENSA"),
@@ -156,6 +170,32 @@ def settings_path() -> Path:
     return root / "TopDownTactics" / "settings.json"
 
 
+def _read_settings(path: Path) -> dict:
+    try:
+        with path.open(encoding="utf-8") as stream:
+            data = json.load(stream)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("settings must be a JSON object")
+    return data
+
+
+def _write_settings(data: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".settings-", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(data, stream, ensure_ascii=False)
+            stream.write("\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def load_language(path: Path | None = None) -> str:
     """Load the selected language; missing settings default to English."""
     path = settings_path() if path is None else path
@@ -178,15 +218,37 @@ def save_language(language: str, path: Path | None = None) -> None:
     if language not in LANGUAGES:
         raise ValueError(f"Unsupported language: {language}")
     path = settings_path() if path is None else path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix=".settings-", delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump({"language": language}, stream, ensure_ascii=False)
-            stream.write("\n")
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        data = _read_settings(path)
+    except (ValueError, UnicodeError):
+        data = {}
+    data["language"] = language
+    _write_settings(data, path)
+
+
+def load_logging_settings(path: Path | None = None) -> tuple[str, bool]:
+    """Load match logging preferences; automatic logging is off by default."""
+    path = settings_path() if path is None else path
+    try:
+        data = _read_settings(path)
+        mode = data.get("match_logging", "off")
+        log_tournaments = data.get("log_tournaments", True)
+        if mode not in LOGGING_MODES or type(log_tournaments) is not bool:
+            raise ValueError("invalid match logging settings")
+        return mode, log_tournaments
+    except (OSError, ValueError, UnicodeError) as exc:
+        warnings.warn(f"Could not load match logging settings from {path}: {exc}",
+                      RuntimeWarning)
+        return "off", True
+
+
+def save_logging_settings(mode: str, log_tournaments: bool,
+                          path: Path | None = None) -> None:
+    """Persist match logging preferences without replacing other settings."""
+    if mode not in LOGGING_MODES or type(log_tournaments) is not bool:
+        raise ValueError("Invalid match logging settings")
+    path = settings_path() if path is None else path
+    data = _read_settings(path)
+    data["match_logging"] = mode
+    data["log_tournaments"] = log_tournaments
+    _write_settings(data, path)

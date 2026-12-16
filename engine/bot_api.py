@@ -505,6 +505,12 @@ def find_path(
     if not smooth:
         return points
 
+    start_center = ((sc + 0.5) * tile, (sr + 0.5) * tile)
+    if (not walk_clear(state, start, points[0], PATH_CLEARANCE)
+            and walk_clear(state, start, start_center, PATH_CLEARANCE)
+            and walk_clear(state, start_center, points[0], PATH_CLEARANCE)):
+        points.insert(0, start_center)
+
     # Сглаживание: выкидываем промежуточные точки, пока проход свободен.
     # Проверяем именно зазор под радиус бота (а не просто «клетка свободна»),
     # иначе сглаженный путь срезает углы и бот застревает в стене.
@@ -727,7 +733,9 @@ class Navigator:
             self._repath_at = now
             self._map_revision = state.get("map_revision")
 
-        while self.path and dist(pos, self.path[0]) < self.arrive:
+        while (self.path and dist(pos, self.path[0]) < self.arrive
+               and (len(self.path) == 1
+                    or walk_clear(state, pos, self.path[1], PATH_CLEARANCE))):
             self.path.pop(0)
         if not self.path:
             if dist(pos, goal) < self.arrive * 1.5:

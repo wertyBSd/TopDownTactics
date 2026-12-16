@@ -133,6 +133,7 @@ class Match:
         self.stuck_tracker = StuckTracker() if track_stuck else None
         self.team_separation = bool(team_separation)
         self.trace = trace
+        self._trace_result_written = False
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
@@ -236,8 +237,10 @@ class Match:
         self._runners = [p.runner for p in self.players if p.runner is not None]
         self._defusing_this_tick = False
         if self.trace is not None:
+            trace_kind = getattr(self.trace, "kind", "replay")
             self.trace.write(
-                "header", format_version=1, world_snapshots=9, seed=self.seed,
+                "header", format_version=1, kind=trace_kind,
+                world_snapshots=9 if trace_kind == "replay" else 0, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -417,12 +420,17 @@ class Match:
                     "message": runner.last_error,
                 })
         if self.trace is not None:
-            self.trace.write("return", tick=self.tick_count, round=self.round_no,
-                             player=player.pid, method=method, value=result,
-                             state_after=args[0], errors=runner.total_errors,
-                             timeouts=runner.timeouts, timed_out=runner.timed_out,
-                             runner_errors=runner.errors, last_error=runner.last_error,
-                             dead=runner.dead, disabled=runner.disabled)
+            return_fields = {
+                "tick": self.tick_count, "round": self.round_no, "player": player.pid,
+                "method": method, "value": result, "state_after": args[0],
+                "errors": runner.total_errors, "timeouts": runner.timeouts,
+                "timed_out": runner.timed_out, "runner_errors": runner.errors,
+                "last_error": runner.last_error, "dead": runner.dead,
+                "disabled": runner.disabled,
+            }
+            if getattr(self.trace, "kind", "replay") == "decisions":
+                return_fields["duration_ms"] = runner.last_call_duration * 1000
+            self.trace.write("return", **return_fields)
         return result
 
     # ------------------------------------------------------------------
@@ -1317,6 +1325,16 @@ class Match:
         return self.result()
 
     def close(self) -> None:
+        if self.trace is not None:
+            self.trace.close()
         for player in self.players:
             if player.runner is not None:
                 player.runner.close()
+
+    def write_trace_result(self) -> None:
+        if self.trace is None or self._trace_result_written or not self.finished:
+            return
+        self.trace.write("result", result=self.result().to_dict(),
+                         bot_failures=self.bot_failures)
+        self._trace_result_written = True
+        self.trace.close()
