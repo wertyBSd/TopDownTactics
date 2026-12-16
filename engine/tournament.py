@@ -136,7 +136,7 @@ class Tournament:
     ):
         if len(teams) < 2:
             raise ValueError("для турнира нужно минимум две команды")
-        if mode not in ("bomb", "hostage"):
+        if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
         self.teams: List[TeamSpec] = list(teams)
         self.team_size = int(team_size)

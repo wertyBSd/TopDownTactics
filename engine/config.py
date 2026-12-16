@@ -91,6 +91,8 @@ WINDOW_HEALTH = 20.0
 WINDOW_DAMAGE_MULT = 0.85
 HOSTAGE_INTERACT_RADIUS = 34.0
 HOSTAGE_RESCUE_RADIUS = 34.0
+VIP_EXTRACT_RADIUS = 34.0
+MATCH_MODES = ("bomb", "hostage", "vip")
 COVER_MATERIALS = {
     "wood": {"health": 70.0, "damage_mult": 0.65},
     "plaster": {"health": 45.0, "damage_mult": 0.8},

@@ -19,6 +19,8 @@ REASON_LABELS = {
     "bomb_exploded": "бомба взорвана",
     "bomb_defused": "бомба разминирована",
     "hostage_rescued": "заложник спасён",
+    "vip_extracted": "VIP эвакуирован",
+    "vip_killed": "VIP убит",
 }
 
 
@@ -161,6 +163,22 @@ def tick_bomb(match, dt: float) -> None:
 
 def resolve_winner(match, state: RoundState) -> Optional[Tuple[str, str]]:
     """Возвращает ``(сторона-победитель, причина)`` или ``None``."""
+    if match.mode == "vip":
+        vip = match.player_by_id(match.vip_id)
+        if vip is None:
+            raise RuntimeError("VIP не назначен")
+        if not vip.alive:
+            return config.DEFENSE, "vip_killed"
+        from .geometry import v_dist
+        destination = match.map.sites[0].pos
+        if (v_dist(vip.pos, destination) <= config.VIP_EXTRACT_RADIUS and
+                match.map.los_clear(vip.pos, destination)):
+            return config.ATTACK, "vip_extracted"
+        if not any(p.alive and p.side == config.DEFENSE for p in match.players):
+            return config.ATTACK, "elimination"
+        if state.time_left <= 0:
+            return config.DEFENSE, "time"
+        return None
     if match.mode == "hostage":
         if match.hostage is None:
             raise RuntimeError("Заложник не создан")

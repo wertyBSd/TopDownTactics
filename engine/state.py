@@ -336,6 +336,20 @@ class StateBuilder:
             enemies.append(info)
             seen_ids.add(enemy.pid)
 
+        vip = match.player_by_id(match.vip_id) if match.mode == "vip" else None
+        if vip is None:
+            state["vip"] = None
+        else:
+            visible = (not match.honest_info or player.side == vip.side or vip.pid in seen_ids)
+            state["vip"] = {
+                "id": vip.pid if visible else None,
+                "pos": vip.pos if visible else None,
+                "alive": vip.alive if visible else None,
+                "is_vip": player.pid == vip.pid,
+                "extract_zone": match.map.sites[0].pos,
+                "extract_radius": config.VIP_EXTRACT_RADIUS,
+            }
+
         # --- Память и командная разведка -----------------------------------
         known: List[dict] = state["known_enemies"]
         known.clear()

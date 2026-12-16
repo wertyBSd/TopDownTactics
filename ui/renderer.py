@@ -363,6 +363,16 @@ class Renderer:
             draw_text(surface, self.fonts.tiny_bold, "C4", (x, y - 22),
                       (255, 190, 180), align="center", shadow=True)
 
+    def _draw_vip(self, surface: pygame.Surface, match) -> None:
+        vip = match.player_by_id(match.vip_id)
+        if vip is None:
+            return
+        zone = tuple(int(value) for value in match.map.sites[0].pos)
+        pygame.draw.circle(surface, GOOD, zone, int(config.VIP_EXTRACT_RADIUS), 2)
+        if vip.alive:
+            pygame.draw.circle(surface, (245, 215, 120),
+                               (int(vip.x), int(vip.y)), int(config.PLAYER_RADIUS) + 5, 2)
+
     def _draw_dropped_weapons(self, surface: pygame.Surface, match) -> None:
         for item in match.dropped_weapons:
             x, y = int(item.x), int(item.y)
@@ -863,6 +873,7 @@ class Renderer:
         self._draw_hostage(self._world, match)
         self._draw_dropped_weapons(self._world, match)
         self._draw_players(self._world, match)
+        self._draw_vip(self._world, match)
         self._draw_effects(self._world, match)
         self._present_world(surface)
         self._draw_topbar(surface, match)

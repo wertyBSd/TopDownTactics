@@ -6,7 +6,7 @@ import random
 import statistics
 from typing import Dict, List, Optional
 
-from . import economy
+from . import config, economy
 from .loader import TeamSpec
 from .match import Match
 from .scenarios import Scenario
@@ -33,7 +33,7 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         raise ValueError("количество seed должно быть положительным")
     if team_a.name == team_b.name:
         raise ValueError("для бенчмарка нужны разные команды")
-    if mode not in ("bomb", "hostage"):
+    if mode not in config.MATCH_MODES:
         raise ValueError(f"Неизвестный режим: {mode}")
 
     matches: List[dict] = []

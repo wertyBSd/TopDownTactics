@@ -165,9 +165,9 @@ def run_headless_benchmark(specs: Sequence[TeamSpec], args: argparse.Namespace) 
             scenarios = load_scenarios(Path(args.bench_scenarios))
             for scenario in scenarios:
                 game_map = scenario.create_map(args.size)
-                if (args.mode == "hostage" and
+                if (args.mode in ("hostage", "vip") and
                         not game_map.walkable_circle(*game_map.sites[0].pos, config.PLAYER_RADIUS)):
-                    raise ValueError(f"{scenario.name}: точка заложника недоступна")
+                    raise ValueError(f"{scenario.name}: точка заложника или VIP недоступна")
         except (OSError, ValueError) as exc:
             print(f"Ошибка набора сценариев: {exc}", file=sys.stderr)
             return 2
@@ -238,8 +238,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="фиксированный seed для воспроизводимости")
     parser.add_argument("--legacy-info", action="store_true",
                         help="использовать прежнюю модель информации")
-    parser.add_argument("--mode", choices=("bomb", "hostage"), default="bomb",
-                        help="режим игры: бомба или спасение заложника")
+    parser.add_argument("--mode", choices=config.MATCH_MODES, default="bomb",
+                        help="режим игры: бомба, спасение заложника или сопровождение VIP")
     return parser
 
 

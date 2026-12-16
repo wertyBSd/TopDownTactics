@@ -92,16 +92,16 @@ class Match:
         game_map: Optional[GameMap] = None,
         mode: str = "bomb",
     ):
-        if mode not in ("bomb", "hostage"):
+        if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
         self.mode = mode
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
         self.rng = random.Random(self.seed)
         self.map = (game_map if game_map is not None else
                     GameMap(doors=default_doors(), covers=default_covers()))
-        if mode == "hostage" and (not self.map.sites or
+        if mode in ("hostage", "vip") and (not self.map.sites or
                 not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS)):
-            raise ValueError("Точка появления заложника недоступна")
+            raise ValueError("Точка заложника или эвакуации VIP недоступна")
         self.team_size = int(team_size)
         self.bot_timeout = bot_timeout
         # Честная информация: звук — направление, зрение не шарится
@@ -120,6 +120,7 @@ class Match:
         # Состояние мира.
         self.bomb = Bomb()
         self.hostage: Optional[Hostage] = None
+        self.vip_id: Optional[int] = None
         self.dropped_weapons: List[DroppedWeapon] = []
         self.weapon_seq = 0
         self.smokes: List[Smoke] = []
@@ -309,13 +310,14 @@ class Match:
 
         attack_team = self.teams[0] if self.teams[0].side == config.ATTACK else self.teams[1]
         attackers = [p for p in attack_team.players if p.alive]
-        carrier = self.rng.choice(attackers) if attackers and self.mode == "bomb" else None
+        carrier = self.rng.choice(attackers) if attackers and self.mode in ("bomb", "vip") else None
         for player in self.players:
             player.has_bomb = False
-        if self.mode == "hostage":
+        if self.mode in ("hostage", "vip"):
             if not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS):
-                raise ValueError("Точка появления заложника недоступна после сброса карты")
-            self.hostage = Hostage(*self.map.sites[0].pos)
+                raise ValueError("Точка заложника или VIP недоступна после сброса карты")
+            self.hostage = Hostage(*self.map.sites[0].pos) if self.mode == "hostage" else None
+            self.vip_id = carrier.pid if self.mode == "vip" and carrier is not None else None
             self.bomb.reset(None)
             self.bomb.state = "inactive"
         elif carrier is not None:
@@ -485,7 +487,7 @@ class Match:
             combat.update_grenades(self, dt)
             if self.mode == "hostage":
                 self._update_hostage()
-            else:
+            elif self.mode == "bomb":
                 self._pickup_bomb()
                 round_rules.tick_bomb(self, dt)
             winner = round_rules.resolve_winner(self, state)
