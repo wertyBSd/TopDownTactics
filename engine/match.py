@@ -236,7 +236,7 @@ class Match:
         self._defusing_this_tick = False
         if self.trace is not None:
             self.trace.write(
-                "header", format_version=1, world_snapshots=4, seed=self.seed,
+                "header", format_version=1, world_snapshots=5, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,

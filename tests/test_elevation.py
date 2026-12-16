@@ -1,6 +1,6 @@
 import unittest
 
-from engine import config, physics
+from engine import bot_api, config, physics
 from engine.entities import FireZone
 from engine.map import Door, GameMap, Ladder
 from engine.match import Match
@@ -75,6 +75,24 @@ class ElevationMovementTests(unittest.TestCase):
         self.match.fires.append(FireZone(272, 112, 6, 10, 0, 0, config.ATTACK))
         self.assertFalse(self.match._climb_ladder(self.player, "stairs"))
         self.assertEqual(self.player.level, 0)
+
+    def test_observation_tracks_level_without_blocking_visibility(self):
+        state = self.match.state_builder.build(self.player)
+        initial_revision = state["map_revision"]
+        self.assertEqual(state["me"]["level"], 0)
+        self.assertEqual(state["ladders"][0]["id"], "stairs")
+        self.match._apply_action(self.player, {"climb": "stairs"}, config.TICK_DT)
+        enemy = self.match.teams[1].players[0]
+        put(enemy, *self.player.pos)
+        state = self.match.state_builder.build(self.player)
+        self.assertEqual(state["me"]["level"], 1)
+        self.assertEqual(state["enemies"][0]["level"], 0)
+        self.assertGreater(state["map_revision"], initial_revision)
+        self.assertEqual(state["nav"][3][7], 0)
+        self.assertEqual(state["nav_ground"][3][7], 1)
+        self.assertFalse(bot_api.walk_clear(state, self.player.pos, (240, 112),
+                                            bot_api.PATH_CLEARANCE))
+        self.assertTrue(bot_api.has_los(state, self.player.pos, (240, 112)))
 
     def test_spawn_uses_surface_level_and_rejects_height_boundary(self):
         game_map = elevation_map()

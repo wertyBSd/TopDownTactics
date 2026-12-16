@@ -15,7 +15,7 @@ import heapq
 import math
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .geometry import angle_diff, angle_to, clamp, v_dist, v_norm
+from .geometry import angle_diff, angle_to, circle_rect_overlap, clamp, v_dist, v_norm
 
 Vec = Tuple[float, float]
 
@@ -208,6 +208,16 @@ def point_walkable(state: dict, pos: Vec, radius: float = 9.0) -> bool:
         cy = clamp(y, wy, bottom)
         if (x - cx) ** 2 + (y - cy) ** 2 < radius_sq:
             return False
+    levels = state.get("levels")
+    if levels is not None and state.get("me", {}).get("level", 0) == 1:
+        tile = float(state.get("map", {}).get("tile", 32))
+        for r in range(max(0, int((y - radius) // tile)),
+                       min(len(levels), int((y + radius) // tile) + 1)):
+            for c in range(max(0, int((x - radius) // tile)),
+                           min(len(levels[r]), int((x + radius) // tile) + 1)):
+                if levels[r][c] != 1 and circle_rect_overlap(
+                        pos, radius, (c * tile, r * tile, tile, tile)):
+                    return False
     return True
 
 

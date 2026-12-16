@@ -65,6 +65,8 @@ def _memory_uncertainty(age: float) -> float:
 class StateBuilder:
     def __init__(self, match):
         self.match = match
+        self.legacy_observations = getattr(match, "_legacy_observations", False)
+        self.has_elevation = any(1 in row for row in match.map.levels)
         self._static = self._build_static(match)
         self._cache: Dict[int, dict] = {}
         self._enemy_pool: Dict[int, Dict[int, dict]] = {}
@@ -105,7 +107,7 @@ class StateBuilder:
             }
             for key, w in WEAPONS.items()
         }
-        return {
+        static = {
             "walls": walls,
             "sites": sites,
             "nav": [[int(tile == EMPTY) for tile in row] for row in game_map.tiles],
@@ -127,6 +129,13 @@ class StateBuilder:
             "fov": config.VIEW_FOV,
             "team_size": len(match.teams[0].players),
         }
+        if not self.legacy_observations:
+            static["levels"] = [row[:] for row in game_map.levels]
+            static["ladders"] = [
+                {"id": ladder.id, "lower": ladder.lower, "upper": ladder.upper}
+                for ladder in game_map.ladders
+            ]
+        return static
 
     # ------------------------------------------------------------------
     def reset_door_knowledge(self) -> None:
@@ -164,6 +173,8 @@ class StateBuilder:
             tuple((cover.id, observed_covers[cover.id]) for cover in game_map.covers
                   if cover.id in observed_covers),
         )
+        if not self.legacy_observations and self.has_elevation:
+            signature += (player.level,)
         if signature != self._door_signatures.get(player.pid) or "doors" not in state:
             self._door_signatures[player.pid] = signature
             self._door_revisions[player.pid] = self._door_revisions.get(player.pid, 0) + 1
@@ -197,6 +208,11 @@ class StateBuilder:
             state["doors"] = doors
             state["covers"] = covers
             state["walls"] = walls
+            if not self.legacy_observations:
+                state["nav_ground"] = nav
+                if player.level == 1:
+                    nav = [[int(cell and game_map.levels[r][c] == 1)
+                            for c, cell in enumerate(row)] for r, row in enumerate(nav)]
             state["nav"] = nav
         state["map_revision"] = self._door_revisions[player.pid]
 
@@ -340,6 +356,8 @@ class StateBuilder:
                 "angle": angle_to(player.pos, enemy.pos),
                 "proximity": proximity,
             })
+            if not self.legacy_observations:
+                info["level"] = enemy.level
             enemies.append(info)
             seen_ids.add(enemy.pid)
 
@@ -438,6 +456,8 @@ class StateBuilder:
                 "kills": mate.kills,
                 "deaths": mate.deaths,
             })
+            if not self.legacy_observations:
+                info["level"] = mate.level
             teammates.append(info)
 
         # --- Звуки -----------------------------------------------------------
@@ -719,6 +739,8 @@ class StateBuilder:
             "scoped": player.scoped,
             "move_speed": player.speed * (0.85 if player.reloading else 1.0),
         })
+        if not self.legacy_observations:
+            me_info["level"] = player.level
         weapon = player.weapon
         spread = current_spread(weapon, player.moving, player.blind,
                                 player.crouching, player.walking, player.scoped)

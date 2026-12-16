@@ -17,6 +17,21 @@ from engine.trace import TraceWriter
 from tests.helpers import IdleBot, make_spec
 
 
+def legacy_observations(entries):
+    for entry in entries:
+        state = entry.get("state") if entry["type"] == "call" else (
+            entry.get("state_after") if entry["type"] == "return" else None)
+        if state is not None:
+            for key in ("levels", "ladders", "nav_ground"):
+                state.pop(key, None)
+            state["me"].pop("level", None)
+            for player in state["enemies"] + state["teammates"]:
+                player.pop("level", None)
+        if entry["type"] == "world":
+            for signature in entry["state"]["door_signatures"].values():
+                del signature[2:]
+
+
 class TraceTests(unittest.TestCase):
     def test_cli_records_observations_actions_and_result_without_overwriting(self):
         class ActingBot(IdleBot):
@@ -41,6 +56,7 @@ class TraceTests(unittest.TestCase):
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
                 entries = [json.loads(line) for line in original.splitlines()]
                 entries[0]["world_snapshots"] = 1
+                legacy_observations(entries)
                 for entry in entries:
                     if entry["type"] == "world":
                         entry["state"].pop("levels")
@@ -51,6 +67,7 @@ class TraceTests(unittest.TestCase):
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
                 entries = [json.loads(line) for line in original.splitlines()]
                 entries[0]["world_snapshots"] = 2
+                legacy_observations(entries)
                 for entry in entries:
                     if entry["type"] == "world":
                         for player in entry["state"]["players"]:
@@ -58,6 +75,7 @@ class TraceTests(unittest.TestCase):
                 path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
                 entries = [json.loads(line) for line in original.splitlines()]
+                legacy_observations(entries)
                 entries[0].pop("initial_failures")
                 entries[0].pop("world_snapshots")
                 entries = [entry for entry in entries if entry["type"] != "world"]
@@ -253,6 +271,7 @@ class TraceTests(unittest.TestCase):
                     match.close()
             entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
             entries[0]["world_snapshots"] = 3
+            legacy_observations(entries)
             entries[0]["map"].pop("attack_spawn_levels")
             entries[0]["map"].pop("defense_spawn_levels")
             path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")

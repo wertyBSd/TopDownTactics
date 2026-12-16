@@ -81,6 +81,7 @@ class _ReplayMatch(Match):
         self.playback = playback
         self.initial_failures = initial_failures
         self.world_snapshots = world_snapshots
+        self._legacy_observations = world_snapshots is None or world_snapshots < 5
         super().__init__(*args, **kwargs)
         if self.world_snapshots:
             self.playback.check_world(self, self.world_snapshots)
@@ -137,7 +138,7 @@ def verify_replay(path: Path) -> dict:
                 or header["format_version"] != 1:
             raise ReplayError("ожидался заголовок JSONL версии 1")
         world_version = header.get("world_snapshots")
-        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3, 4)):
+        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3, 4, 5)):
             raise ReplayError("неизвестная версия снимков мира")
         try:
             map_data = header["map"]
