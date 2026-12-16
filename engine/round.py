@@ -108,6 +108,8 @@ def update_plant(match, player: Player, want: bool, dt: float) -> None:
         player.plant_progress = 0.0
         player.is_planting = False
         return
+    if not player.is_planting:
+        match.add_sound(player.x, player.y, "plant", player.team, player.pid)
     player.is_planting = True
     player.plant_progress = min(config.PLANT_TIME, player.plant_progress + dt)
     if player.plant_progress >= config.PLANT_TIME:
@@ -134,6 +136,8 @@ def update_defuse(match, player: Player, want: bool, dt: float) -> None:
         player.is_defusing = False
         bomb.defuse_progress = 0.0
         return
+    if not player.is_defusing:
+        match.add_sound(player.x, player.y, "defuse", player.team, player.pid)
     player.is_defusing = True
     rate = config.DEFUSE_KIT_MULT if player.has_defuse_kit else 1.0
     bomb.defuse_progress = min(config.DEFUSE_TIME, bomb.defuse_progress + dt * rate)

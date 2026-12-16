@@ -12,6 +12,19 @@ def no_spread(match: Match) -> None:
 
 
 class DamageTests(unittest.TestCase):
+    def test_tap_fire_fires_only_on_decision_tick(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        shooter = player(match, 0)
+        shooter.runner.bot.update = lambda state: {"tap_fire": True}
+        match.tick_count = 0
+        match._update_players(config.TICK_DT)
+        self.assertEqual(shooter.shots_fired, 1)
+        shooter.fire_timer = 0
+        match.tick_count = 1
+        match._update_players(config.TICK_DT)
+        self.assertEqual(shooter.shots_fired, 1)
+
     def test_decoy_emits_observable_fake_sounds_and_expires(self):
         match = make_match()
         self.addCleanup(match.close)

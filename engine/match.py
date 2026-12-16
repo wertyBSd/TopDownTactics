@@ -501,6 +501,8 @@ class Match:
                     player.last_action = {
                         key: action[key] for key in CONTINUOUS_ACTION_KEYS if key in action
                     }
+                    if action.get("cancel_plant"):
+                        player.last_action.pop("plant", None)
                 else:
                     player.last_action = {}
             else:
@@ -575,9 +577,10 @@ class Match:
         # --- Перезарядка и стрельба ------------------------------------
         if action.get("reload"):
             combat.start_reload(player)
+        shoot_requested = bool(action.get("shoot")) or bool(action.get("tap_fire"))
         if action.get("knife") and not player.is_planting and not player.is_defusing:
             combat.melee_attack(self, player)
-        elif action.get("shoot") and not player.is_planting and not player.is_defusing:
+        elif shoot_requested and not player.is_planting and not player.is_defusing:
             combat.fire_weapon(self, player)
 
         # --- Граната ----------------------------------------------------
@@ -592,9 +595,9 @@ class Match:
             combat.throw_grenade(self, player, grenade_kind, target)
 
         # --- Бомба ------------------------------------------------------
-        want_plant = bool(action.get("plant"))
-        want_defuse = bool(action.get("defuse"))
-        if action.get("shoot"):
+        want_plant = bool(action.get("plant")) and not action.get("cancel_plant")
+        want_defuse = bool(action.get("defuse")) or bool(action.get("defuse_tap"))
+        if shoot_requested:
             want_plant = False
             want_defuse = False
         if want_plant:

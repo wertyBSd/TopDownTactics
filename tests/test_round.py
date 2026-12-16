@@ -69,6 +69,46 @@ class PlantAndDefuseTests(unittest.TestCase):
         self.assertEqual(match.bomb.state, "carried")
         match.close()
 
+    def test_explicit_plant_cancel_has_audible_fake_without_plant(self):
+        match, attacker, _ = self._carrier_match()
+        self.addCleanup(match.close)
+        match._apply_action(attacker, {"plant": True}, 0.1)
+        self.assertTrue(attacker.is_planting)
+        self.assertEqual([sound["kind"] for sound in match.sounds], ["plant"])
+        match._apply_action(attacker, {"plant": True}, 0.1)
+        self.assertEqual(len(match.sounds), 1)
+        match._apply_action(attacker, {"plant": True, "cancel_plant": True}, 0.1)
+        self.assertFalse(attacker.is_planting)
+        self.assertEqual(attacker.plant_progress, 0)
+        self.assertEqual(match.bomb.state, "carried")
+
+    def test_explicit_plant_cancel_does_not_restart_before_next_decision(self):
+        match, attacker, _ = self._carrier_match()
+        self.addCleanup(match.close)
+        attacker.runner.bot.update = lambda state: {"plant": True, "cancel_plant": True}
+        match.tick_count = 0
+        match._update_players(0.1)
+        match.tick_count = 1
+        match._update_players(0.1)
+        self.assertFalse(attacker.is_planting)
+        self.assertEqual(attacker.plant_progress, 0)
+        self.assertEqual(match.sounds, [])
+
+    def test_defuse_tap_is_audible_and_resets_after_release(self):
+        match, attacker, site = self._carrier_match()
+        self.addCleanup(match.close)
+        round_rules.plant_bomb(match, attacker, site)
+        defender = player(match, 1)
+        put(defender, site.x, site.y)
+        match.sounds.clear()
+        match._apply_action(defender, {"defuse_tap": True}, 0.1)
+        self.assertEqual([sound["kind"] for sound in match.sounds], ["defuse"])
+        self.assertGreater(match.bomb.defuse_progress, 0)
+        match._defusing_this_tick = False
+        match._update_players(0.1)
+        self.assertEqual(match.bomb.defuse_progress, 0)
+        self.assertEqual(match.bomb.state, "planted")
+
     def test_defender_cannot_plant(self):
         match, attacker, _ = self._carrier_match()
         defender = player(match, 1)
