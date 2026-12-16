@@ -35,6 +35,7 @@ class RoundResult:
     active_sites: Tuple[str, ...] = ()
     attacking_team: Optional[int] = None
     bomb_planted: bool = False
+    first_contacts: Tuple[Optional[float], Optional[float]] = (None, None)
 
     @property
     def reason_label(self) -> str:

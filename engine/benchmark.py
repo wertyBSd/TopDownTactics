@@ -142,12 +142,16 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         round_wins = 0
         grenades_thrown = 0
         planted_rounds = planted_round_wins = 0
+        first_contacts = []
         for index, entry in enumerate(matches):
             result = entry["result"]
             for round_result in result.get("round_history", []):
                 if round_result.get("attacking_team") == team.name and round_result.get("bomb_planted"):
                     planted_rounds += 1
                     planted_round_wins += round_result["winner"] == team.name
+                contact = round_result.get("first_contacts", {}).get(team.name)
+                if contact is not None:
+                    first_contacts.append(contact)
             side = result["teams"].index(team.name)
             round_wins += result["score"][side]
             diffs.append(result["score"][side] - result["score"][1 - side])
@@ -187,6 +191,9 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
             "planted_rounds": planted_rounds,
             "planted_round_wins": planted_round_wins,
             "plant_conversion": (planted_round_wins / planted_rounds if planted_rounds else None),
+            "rounds_with_contact": len(first_contacts),
+            "first_contact_mean_seconds": (statistics.mean(first_contacts)
+                                           if first_contacts else None),
             "decision_calls": decision_calls,
             "decision_duration_ms": decision_duration_ms,
             "decision_mean_ms": (decision_duration_ms / decision_calls

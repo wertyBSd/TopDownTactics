@@ -260,6 +260,10 @@ class Match:
                 "attacking_team": (self.teams[r.attacking_team].name
                                    if r.attacking_team is not None else None),
                 "bomb_planted": r.bomb_planted,
+                "first_contacts": {
+                    self.teams[index].name: contact
+                    for index, contact in enumerate(r.first_contacts)
+                },
             }
             for r in self.round_results
         ]
@@ -319,6 +323,7 @@ class Match:
         if self.stuck_tracker is not None:
             self.stuck_tracker.finish_all()
         self.round_no = number
+        self.first_contacts: list[Optional[float]] = [None, None]
         self.map.reset_doors()
         self.state_builder.reset_door_knowledge()
         self.active_sites = ([self.rng.choice(self.map.sites)] if self.site_policy == "random"
@@ -480,6 +485,7 @@ class Match:
             active_sites=tuple(site.name for site in self.active_sites),
             attacking_team=next(team.index for team in self.teams if team.side == config.ATTACK),
             bomb_planted=self.mode == "bomb" and self.bomb.state in ("planted", "defused", "exploded"),
+            first_contacts=(self.first_contacts[0], self.first_contacts[1]),
         )
         self.round_state.result = result
         self.round_results.append(result)
@@ -601,6 +607,8 @@ class Match:
                 continue
             if (self.tick_count + player.pid) % interval == 0:
                 state = self.state_builder.build(player)
+                if self.first_contacts[player.team_index] is None and state["enemies"]:
+                    self.first_contacts[player.team_index] = self.round_state.duration
                 action = self._call_bot(player, "update", state)
                 if isinstance(action, dict):
                     player.last_action = {

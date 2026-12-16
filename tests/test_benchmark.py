@@ -152,6 +152,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIsNone(failed_only["summary"]["alpha"]["spending_per_round_win"])
         self.assertIsNone(failed_only["summary"]["alpha"]["grenades_per_round_win"])
         self.assertIsNone(failed_only["summary"]["alpha"]["plant_conversion"])
+        self.assertIsNone(failed_only["summary"]["alpha"]["first_contact_mean_seconds"])
 
     def test_cli_passes_benchmark_arguments(self):
         specs = [make_spec("alpha"), make_spec("beta")]
@@ -221,6 +222,26 @@ class BenchmarkTests(unittest.TestCase):
             self.assertTrue(all(match["result"]["round_history"][0]["bomb_planted"]
                                 for match in scenarios[3]["matches"]))
             self.assertEqual(scenarios[1]["summary"]["alpha"]["spending"], 0)
+
+    def test_first_contact_is_measured_from_live_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            raw["team_sizes"] = {"attack": 1, "defense": 1}
+            raw["attack_spawns"] = [[1008, 144]]
+            raw["defense_spawns"] = [[1040, 144]]
+            scenario = self.load_set(directory, [raw])[0]
+            with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2,
+                                ROUND_END_TIME=0.01, WINS_TO_WIN=1, BOT_THINK_INTERVAL=1):
+                report = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 4, 1,
+                                       scenario=scenario)
+            for entry in report["matches"]:
+                contacts = entry["result"]["round_history"][0]["first_contacts"]
+                for value in contacts.values():
+                    self.assertAlmostEqual(value, config.TICK_DT)
+            for team in ("alpha", "beta"):
+                self.assertEqual(report["summary"][team]["rounds_with_contact"], 2)
+                self.assertAlmostEqual(report["summary"][team]["first_contact_mean_seconds"],
+                                       config.TICK_DT)
 
     def test_builtin_suite_rejects_incompatible_cli_modes(self):
         with patch.object(main, "discover_bots", return_value=[
