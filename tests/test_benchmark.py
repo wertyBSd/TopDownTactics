@@ -38,6 +38,31 @@ class BenchmarkTests(unittest.TestCase):
                         encoding="utf-8")
         return load_scenarios(path)
 
+    def test_scenario_validates_discrete_levels_and_ladders(self):
+        raw = self.scenario_data()
+        raw["levels"] = [[0] * 40 for _ in range(24)]
+        raw["levels"][3][8] = 1
+        raw["ladders"] = [{"id": "stairs", "lower": [7, 3], "upper": [8, 3]}]
+        with tempfile.TemporaryDirectory() as directory:
+            scenario = self.load_set(directory, [raw])[0]
+            game_map = scenario.create_map(3)
+            self.assertEqual(game_map.level_at(240, 112), 0)
+            self.assertEqual(game_map.level_at(272, 112), 1)
+            self.assertEqual((game_map.ladders[0].lower, game_map.ladders[0].upper),
+                             ((7, 3), (8, 3)))
+            game_map.levels[3][8] = 0
+            self.assertEqual(scenario.create_map(3).levels[3][8], 1)
+            for bad_levels, bad_ladders in (
+                (None, raw["ladders"]),
+                ([[False] * 40 for _ in range(24)], raw["ladders"]),
+                (raw["levels"], [{"id": "stairs", "lower": [7, 3], "upper": [9, 3]}]),
+                (raw["levels"], [raw["ladders"][0], raw["ladders"][0]]),
+                (raw["levels"], [{"id": "stairs", "lower": [7, 3], "upper": [7, 4]}]),
+            ):
+                with self.subTest(levels=bad_levels, ladders=bad_ladders):
+                    with self.assertRaises(ValueError):
+                        self.load_set(directory, [{**raw, "levels": bad_levels, "ladders": bad_ladders}])
+
     def test_seed_schedule_sides_and_summary(self):
         created = []
 

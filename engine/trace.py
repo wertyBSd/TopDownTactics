@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import TextIO
 
 
-def world_snapshot(match) -> dict:
+def world_snapshot(match, version: int = 2) -> dict:
     """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
     players = []
     for player in match.players:
@@ -21,7 +21,7 @@ def world_snapshot(match) -> dict:
         }
         players.append(fields)
     builder = match.state_builder
-    return {
+    snapshot = {
         "tick": match.tick_count, "time": match.time, "time_total": match.time_total,
         "round": asdict(match.round_state), "round_no": match.round_no,
         "round_results": [asdict(result) for result in match.round_results],
@@ -50,6 +50,10 @@ def world_snapshot(match) -> dict:
         "first_contacts": getattr(match, "first_contacts", None),
         "recent_kills": match._recent_kills,
     }
+    if version >= 2:
+        snapshot["levels"] = match.map.levels
+        snapshot["ladders"] = [asdict(ladder) for ladder in match.map.ladders]
+    return snapshot
 
 
 class TraceWriter:

@@ -236,7 +236,7 @@ class Match:
         self._defusing_this_tick = False
         if self.trace is not None:
             self.trace.write(
-                "header", format_version=1, world_snapshots=1, seed=self.seed,
+                "header", format_version=1, world_snapshots=2, seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -270,6 +270,8 @@ class Match:
                               for door in self.map.doors],
                     "covers": [{"id": cover.id, "c": cover.c, "r": cover.r,
                                 "material": cover.material} for cover in self.map.covers],
+                    "levels": self.map.levels,
+                    "ladders": [asdict(ladder) for ladder in self.map.ladders],
                 },
             )
         if not self._finish_bot_failures():

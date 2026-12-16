@@ -9,7 +9,11 @@ from unittest.mock import patch
 import main
 from engine import config
 from engine.loader import discover_bots
+from engine.map import GameMap, Ladder
+from engine.match import Match
+from engine.replay import verify_replay
 from engine.sandbox import BotRunner, BotTimeout
+from engine.trace import TraceWriter
 from tests.helpers import IdleBot, make_spec
 
 
@@ -34,6 +38,14 @@ class TraceTests(unittest.TestCase):
                 original = path.read_text(encoding="utf-8")
                 self.assertEqual(main.main(args), 2)
                 self.assertEqual(path.read_text(encoding="utf-8"), original)
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
+                entries = [json.loads(line) for line in original.splitlines()]
+                entries[0]["world_snapshots"] = 1
+                for entry in entries:
+                    if entry["type"] == "world":
+                        entry["state"].pop("levels")
+                        entry["state"].pop("ladders")
+                path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
                 entries = [json.loads(line) for line in original.splitlines()]
                 entries[0].pop("initial_failures")
@@ -155,6 +167,24 @@ class TraceTests(unittest.TestCase):
                 self.assertEqual(main.main(["--match", "greedy_bot", "turtle_bot", "--seed", "8",
                                             "--site-policy", "random", "--trace", str(path)]), 0)
                 self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
+
+    def test_trace_preserves_elevated_map_metadata(self):
+        levels = [[0] * 40 for _ in range(24)]
+        levels[3][8] = 1
+        game_map = GameMap(levels=levels, ladders=[Ladder("stairs", (7, 3), (8, 3))])
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.05, WINS_TO_WIN=1):
+            path = Path(directory) / "trace.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                trace = TraceWriter(stream)
+                match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                              seed=12, game_map=game_map, trace=trace)
+                try:
+                    result = match.run_to_end()
+                    trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+                finally:
+                    match.close()
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
 
 
 if __name__ == "__main__":

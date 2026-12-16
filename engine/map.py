@@ -62,6 +62,13 @@ class Site:
 
 
 @dataclass(frozen=True)
+class Ladder:
+    id: str
+    lower: Tuple[int, int]
+    upper: Tuple[int, int]
+
+
+@dataclass(frozen=True)
 class Smoke:
     x: float
     y: float
@@ -257,8 +264,14 @@ class GameMap:
     ])
     doors: List[Door] = field(default_factory=list)
     covers: List[Cover] = field(default_factory=list)
+    levels: List[List[int]] = field(default_factory=lambda: [[0] * COLS for _ in range(ROWS)])
+    ladders: List[Ladder] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        if (len(self.levels) != ROWS or
+                any(len(row) != COLS or any(type(level) is not int or level not in (0, 1)
+                                            for level in row) for row in self.levels)):
+            raise ValueError(f"Карта высот должна содержать {ROWS} строк по {COLS} значений 0 или 1")
         ids = set()
         cells = set()
         for item in [*self.doors, *self.covers]:
@@ -272,6 +285,23 @@ class GameMap:
         self.static_walls = merge_tiles(self.tiles, SOLID) + merge_tiles(self.tiles, PENETRABLE)
         self._refresh_doors()
         self._validate_spawns()
+        ladder_ids = set()
+        for ladder in self.ladders:
+            if (not isinstance(ladder.id, str) or not ladder.id.strip() or ladder.id in ladder_ids or
+                    any(len(cell) != 2 or any(type(value) is not int for value in cell)
+                        for cell in (ladder.lower, ladder.upper))):
+                raise ValueError("Некорректный идентификатор или координаты лестницы")
+            ladder_ids.add(ladder.id)
+            lc, lr = ladder.lower
+            uc, ur = ladder.upper
+            if (abs(lc - uc) + abs(lr - ur) != 1 or
+                    not self.tile_walkable(lc, lr) or not self.tile_walkable(uc, ur) or
+                    self.levels[lr][lc] != 0 or self.levels[ur][uc] != 1 or
+                    not self.walkable_circle((lc + 0.5) * TILE, (lr + 0.5) * TILE,
+                                             config.PLAYER_RADIUS + 1) or
+                    not self.walkable_circle((uc + 0.5) * TILE, (ur + 0.5) * TILE,
+                                             config.PLAYER_RADIUS + 1)):
+                raise ValueError(f"Некорректные площадки лестницы: {ladder.id}")
 
     def _refresh_doors(self) -> None:
         self.closed_door_cells = {(door.c, door.r) for door in self.doors
@@ -337,6 +367,12 @@ class GameMap:
         if 0 <= c < COLS and 0 <= r < ROWS:
             return SOLID if (c, r) in self.blocked_cells else self.tiles[r][c]
         return SOLID
+
+    def level_at(self, x: float, y: float) -> int:
+        c, r = int(x // TILE), int(y // TILE)
+        if not (0 <= c < COLS and 0 <= r < ROWS):
+            raise ValueError("Координаты вне карты")
+        return self.levels[r][c]
 
     def tile_walkable(self, c: int, r: int) -> bool:
         if not (0 <= c < COLS and 0 <= r < ROWS):

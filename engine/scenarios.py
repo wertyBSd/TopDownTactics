@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config
-from .map import COLS, ROWS, TILE, Cover, Door, GameMap, Site, default_covers, default_doors
+from .map import COLS, ROWS, TILE, Cover, Door, GameMap, Ladder, Site, default_covers, default_doors
 from .weapons import WEAPONS
 
 
@@ -91,6 +91,8 @@ class Scenario:
     team_sizes: tuple[int, int] | None = None
     planted_bomb: ScenarioBomb | None = None
     loadouts: tuple[ScenarioLoadout, ScenarioLoadout] | None = None
+    levels: tuple[tuple[int, ...], ...] | None = None
+    ladders: tuple[Ladder, ...] = ()
 
     def create_map(self, team_size: int) -> GameMap:
         if self.team_sizes is not None:
@@ -104,6 +106,9 @@ class Scenario:
             defense_spawns=list(self.defense_spawns),
             doors=[Door(door.id, door.c, door.r, door.state, door.kind) for door in self.doors],
             covers=[Cover(cover.id, cover.c, cover.r, cover.material) for cover in self.covers],
+            levels=[list(row) for row in self.levels] if self.levels is not None
+                   else [[0] * COLS for _ in range(ROWS)],
+            ladders=list(self.ladders),
         )
         if self.planted_bomb is not None and not game_map.walkable_circle(
                 *self.planted_bomb.pos, config.PLAYER_RADIUS):
@@ -124,6 +129,24 @@ def _parse_scenario(raw: Any) -> Scenario:
         if (not isinstance(row, list) or len(row) != COLS or
                 any(type(tile) is not int or tile not in (0, 1, 2) for tile in row)):
             raise ValueError(f"{name}: каждая строка карты должна содержать {COLS} тайлов 0, 1 или 2")
+    raw_levels = raw.get("levels")
+    if "levels" in raw and (
+            not isinstance(raw_levels, list) or len(raw_levels) != ROWS or
+            any(not isinstance(row, list) or len(row) != COLS or
+                any(type(level) is not int or level not in (0, 1) for level in row)
+                for row in raw_levels)):
+        raise ValueError(f"{name}: levels должен содержать {ROWS} строк по {COLS} значений 0 или 1")
+    raw_ladders = raw.get("ladders", [])
+    if not isinstance(raw_ladders, list):
+        raise ValueError(f"{name}: ladders должен быть списком")
+    ladders = []
+    for item in raw_ladders:
+        if (not isinstance(item, dict) or set(item) != {"id", "lower", "upper"} or
+                not isinstance(item["id"], str) or not item["id"].strip() or
+                any(not isinstance(item[key], list) or len(item[key]) != 2 or
+                    any(type(value) is not int for value in item[key]) for key in ("lower", "upper"))):
+            raise ValueError(f"{name}: некорректное описание лестницы")
+        ladders.append(Ladder(item["id"], tuple(item["lower"]), tuple(item["upper"])))
     spawns = []
     for key in ("attack_spawns", "defense_spawns"):
         points = raw.get(key)
@@ -215,7 +238,9 @@ def _parse_scenario(raw: Any) -> Scenario:
                                       ensure_ascii=False).encode("utf-8")).hexdigest()
     scenario = Scenario(name, tuple(tuple(row) for row in tiles),
                         spawns[0], spawns[1], tuple(sites), digest, tuple(doors), tuple(covers),
-                        team_sizes, planted_bomb, loadouts)
+                        team_sizes, planted_bomb, loadouts,
+                        tuple(tuple(row) for row in raw_levels) if raw_levels is not None else None,
+                        tuple(ladders))
     scenario.create_map(1)
     return scenario
 

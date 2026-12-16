@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TextIO
 
 from .loader import TeamSpec
-from .map import Cover, Door, GameMap, Site
+from .map import Cover, Door, GameMap, Ladder, Site
 from .match import Match
 from .scenarios import ScenarioBomb, ScenarioLoadout
 from .trace import world_snapshot
@@ -62,11 +62,11 @@ class _Playback:
             state.update(after)
         return response["value"], response
 
-    def check_world(self, match: Match) -> None:
+    def check_world(self, match: Match, version: int) -> None:
         event = self.next()
         if event.get("type") != "world":
             raise ReplayError(f"строка {self.line}: ожидался снимок мира")
-        actual = json.loads(json.dumps(world_snapshot(match), ensure_ascii=False, allow_nan=False))
+        actual = json.loads(json.dumps(world_snapshot(match, version), ensure_ascii=False, allow_nan=False))
         if event.get("state") != actual:
             raise ReplayError(f"строка {self.line}: состояние мира отличается")
 
@@ -83,7 +83,7 @@ class _ReplayMatch(Match):
         self.world_snapshots = world_snapshots
         super().__init__(*args, **kwargs)
         if self.world_snapshots:
-            self.playback.check_world(self)
+            self.playback.check_world(self, self.world_snapshots)
 
     def _create_players(self, team_a, team_b) -> None:
         super()._create_players(team_a, team_b)
@@ -125,7 +125,7 @@ class _ReplayMatch(Match):
             return
         super().tick()
         if self.world_snapshots:
-            self.playback.check_world(self)
+            self.playback.check_world(self, self.world_snapshots)
 
 
 def verify_replay(path: Path) -> dict:
@@ -137,10 +137,18 @@ def verify_replay(path: Path) -> dict:
                 or header["format_version"] != 1:
             raise ReplayError("ожидался заголовок JSONL версии 1")
         world_version = header.get("world_snapshots")
-        if world_version is not None and (type(world_version) is not int or world_version != 1):
+        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2)):
             raise ReplayError("неизвестная версия снимков мира")
         try:
             map_data = header["map"]
+            map_options = {}
+            if "levels" in map_data:
+                map_options["levels"] = map_data["levels"]
+            if "ladders" in map_data:
+                map_options["ladders"] = [
+                    Ladder(item["id"], tuple(item["lower"]), tuple(item["upper"]))
+                    for item in map_data["ladders"]
+                ]
             game_map = GameMap(
                 tiles=map_data["tiles"],
                 attack_spawns=[tuple(pos) for pos in map_data["attack_spawns"]],
@@ -148,6 +156,7 @@ def verify_replay(path: Path) -> dict:
                 sites=[Site(**site) for site in map_data["sites"]],
                 doors=[Door(**door) for door in map_data["doors"]],
                 covers=[Cover(**cover) for cover in map_data["covers"]],
+                **map_options,
             )
             teams = [TeamSpec(name, Path(name + ".py"), _ReplayBot) for name in header["teams"]]
             if len(teams) != 2 or teams[0].name == teams[1].name:
@@ -158,7 +167,7 @@ def verify_replay(path: Path) -> dict:
             loadouts = header["loadouts"]
             loadouts = tuple(ScenarioLoadout(**item) for item in loadouts) if loadouts else None
             match = _ReplayMatch(
-                playback, header.get("initial_failures"), world_version == 1, teams[0], teams[1],
+                playback, header.get("initial_failures"), world_version, teams[0], teams[1],
                 team_size=header["team_size"],
                 team_sizes=tuple(header["team_sizes"]), seed=header["seed"], game_map=game_map,
                 honest_info=header["honest_info"], mode=header["mode"],
