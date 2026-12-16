@@ -722,3 +722,15 @@ def in_site(state: dict) -> Optional[dict]:
         if dist(pos, tuple(site["pos"])) <= site.get("radius", 95):
             return site
     return None
+
+
+def active_sites(state: dict) -> list[dict]:
+    """Возвращает точки, доступные для закладки в текущем раунде."""
+    return [site for site in state.get("sites", []) if site.get("active", True)]
+
+
+def in_active_site(state: dict) -> Optional[dict]:
+    """Возвращает активную точку, в которой находится игрок."""
+    pos = my_pos(state)
+    return next((site for site in active_sites(state)
+                 if dist(pos, tuple(site["pos"])) <= site.get("radius", 95)), None)

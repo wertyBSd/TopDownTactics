@@ -1,6 +1,8 @@
+import copy
 import math
 import unittest
 
+from bots import random_bot, rusher_bot, sniper_bot, tactical_bot, template_bot
 from engine import bot_api as api
 from engine.match import Match
 from engine.weapons import WEAPONS, current_spread
@@ -77,6 +79,31 @@ class StaticStateTests(StateFixture):
         self.assertIsInstance(api.is_attacker(self.state), bool)
         self.assertEqual(api.my_team(self.state), "alpha")
         self.assertIsInstance(api.ammo_ratio(self.state), float)
+
+    def test_active_site_helpers_and_builtin_bots(self):
+        state = copy.deepcopy(self.state)
+        first, second = state["sites"]
+        first["active"] = second["active"] = False
+        state["sites"].append({"name": "C", "pos": second["pos"],
+                               "radius": second["radius"], "active": True})
+        state["me"]["side"] = "attack"
+        state["me"]["has_bomb"] = True
+        state["enemies"] = []
+        state["me"]["pos"] = first["pos"]
+        self.assertIsNone(api.in_active_site(state))
+        for module in (random_bot, rusher_bot, sniper_bot, tactical_bot, template_bot):
+            with self.subTest(bot=module.__name__):
+                bot = module.Bot()
+                bot.setup({"seed": 3, "index": 0})
+                bot.on_round_start(state)
+                self.assertEqual(bot.site_name, "C")
+                self.assertFalse(bot.update(state).get("plant", False))
+                state["me"]["pos"] = second["pos"]
+                self.assertEqual(api.in_active_site(state)["name"], "C")
+                self.assertTrue(bot.update(state).get("plant", False))
+                state["me"]["pos"] = first["pos"]
+        state["sites"] = [{"name": "A", "pos": first["pos"], "radius": first["radius"]}]
+        self.assertEqual(api.in_active_site(state)["name"], "A")
 
     def test_distance_direction_angle(self):
         self.assertAlmostEqual(api.dist((0, 0), (3, 4)), 5.0)

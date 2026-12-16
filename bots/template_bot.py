@@ -55,7 +55,7 @@ class Bot:
         self.hold_point = None
         self.last_smoke_at = -99.0
         # Атакующие выбирают точку, защитники держат свою.
-        self.site_name = self.rng.choice(("A", "B"))
+        self.site_name = self.rng.choice(api.active_sites(state))["name"]
         site = api.site_pos(state, self.site_name)
         if site is None:
             return
@@ -119,7 +119,7 @@ class Bot:
 
         # 2. Бомба: атакующий с C4 идёт на плент и закладывает.
         if me["side"] == "attack" and me["has_bomb"]:
-            if api.in_site(state) is not None:
+            if api.in_active_site(state) is not None:
                 action["plant"] = True
                 action["aim"] = (me["pos"][0] + math.cos(me["angle"]) * 80,
                                  me["pos"][1] + math.sin(me["angle"]) * 80)

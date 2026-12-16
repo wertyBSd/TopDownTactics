@@ -25,7 +25,7 @@ class Bot:
 
     # ------------------------------------------------------------------
     def on_round_start(self, state: dict) -> None:
-        self.site_name = self.rng.choice(("A", "B"))
+        self.site_name = self.rng.choice(api.active_sites(state))["name"]
         self.nav.reset()
         self.smoke_used = False
         site = api.site_pos(state, self.site_name)
@@ -95,7 +95,7 @@ class Bot:
             return action
 
         # Закладка/разминирование.
-        site = api.in_site(state)
+        site = api.in_active_site(state)
         if me["side"] == "attack" and me["has_bomb"] and site is not None:
             action["plant"] = True
             action["aim"] = (me["pos"][0] + math.cos(me["angle"]) * 50,

@@ -24,7 +24,7 @@ class Bot:
         self.rng = random.Random(info.get("seed", 0) * 97 + info.get("index", 0))
 
     def on_round_start(self, state: dict) -> None:
-        self.site_name = self.rng.choice(("A", "B"))
+        self.site_name = self.rng.choice(api.active_sites(state))["name"]
         self.goal = None
         self.nav.reset()
 
@@ -63,7 +63,7 @@ class Bot:
         bomb = state["bomb"]
         if me["side"] == "attack" and me["has_bomb"]:
             site = api.site_pos(state, self.site_name)
-            if api.in_site(state) is not None:
+            if api.in_active_site(state) is not None:
                 action["plant"] = True
                 action["aim"] = (me["pos"][0] + math.cos(me["angle"]) * 60,
                                  me["pos"][1] + math.sin(me["angle"]) * 60)

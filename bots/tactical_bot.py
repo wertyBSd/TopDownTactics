@@ -30,7 +30,7 @@ class Bot:
 
     # ------------------------------------------------------------------
     def on_round_start(self, state: dict) -> None:
-        self.site_name = self.rng.choice(("A", "B"))
+        self.site_name = self.rng.choice(api.active_sites(state))["name"]
         self.nav.reset()
         self.smoke_used = False
         self.said_planted = False
@@ -84,7 +84,7 @@ class Bot:
 
         # --- Приоритет: бомба -------------------------------------------
         if me["side"] == "attack" and me["has_bomb"]:
-            if api.in_site(state) is not None:
+            if api.in_active_site(state) is not None:
                 action["plant"] = True
                 return action
         if me["side"] == "defense" and bomb["state"] == "planted":

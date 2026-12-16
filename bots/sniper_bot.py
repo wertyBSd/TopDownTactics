@@ -31,7 +31,7 @@ class Bot:
     # ------------------------------------------------------------------
     def on_round_start(self, state: dict) -> None:
         self.nav.reset()
-        self.site_name = self.rng.choice(("A", "B"))
+        self.site_name = self.rng.choice(api.active_sites(state))["name"]
         points = list(HOLD_POINTS[state["me"]["side"]])
         self.rng.shuffle(points)
         valid = [p for p in points if api.point_walkable(state, p)]
@@ -65,7 +65,7 @@ class Bot:
             self.pending_say = ""
 
         bomb = state["bomb"]
-        if me["side"] == "attack" and me["has_bomb"] and api.in_site(state) is not None:
+        if me["side"] == "attack" and me["has_bomb"] and api.in_active_site(state) is not None:
             action["plant"] = True
             return action
         if me["side"] == "defense" and bomb["state"] == "planted":
