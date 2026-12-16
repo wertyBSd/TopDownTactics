@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from engine import combat, config, economy, physics
 from engine.entities import FireZone
+from engine.map import Wall
 from engine.match import Match
 from engine.weapons import current_spread
 from tests.helpers import IdleBot, make_match, player, put
@@ -15,6 +16,25 @@ def no_spread(match: Match) -> None:
 
 
 class DamageTests(unittest.TestCase):
+    def test_penetrable_wall_behind_target_does_not_reduce_damage(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        attacker = player(match, 0)
+        target = player(match, 1)
+        put(attacker, 300, 400, 0)
+        put(target, 400, 400)
+        with patch.object(match.rng, "uniform", return_value=0), \
+             patch.object(match.map, "ray_hits", return_value=[]):
+            combat.fire_weapon(match, attacker)
+        direct_damage = 100 - target.hp
+        target.hp = 100
+        attacker.fire_timer = 0
+        with patch.object(match.rng, "uniform", return_value=0), \
+             patch.object(match.map, "ray_hits",
+                          return_value=[(0.5, Wall(700, 390, 32, 32, True))]):
+            combat.fire_weapon(match, attacker)
+        self.assertEqual(100 - target.hp, direct_damage)
+
     def test_awp_scope_changes_vision_speed_and_actual_spread(self):
         match = make_match()
         self.addCleanup(match.close)

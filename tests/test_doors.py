@@ -105,6 +105,47 @@ class DoorTests(unittest.TestCase):
         self.assertEqual(self.match.state_builder.build(self.actor)["doors"], [])
         self.assertEqual(self.door.state, "open")
 
+    def test_shooting_closed_door_breaks_it_without_hitting_target_that_shot(self):
+        self.assertTrue(self.match._act_on_door(self.actor, "long", "close_door"))
+        with patch.object(self.match.rng, "uniform", return_value=0):
+            for _ in range(10):
+                self.actor.fire_timer = 0
+                combat.fire_weapon(self.match, self.actor)
+                self.assertEqual(self.other.hp, 100)
+                if self.door.state == "broken":
+                    break
+            self.assertEqual(self.door.state, "broken")
+            self.assertEqual(self.door.health, 0)
+            self.actor.fire_timer = 0
+            combat.fire_weapon(self.match, self.actor)
+        self.assertLess(self.other.hp, 100)
+        self.assertEqual(sum(sound["kind"] == "breach" for sound in self.match.sounds), 1)
+        self.match._start_round(2)
+        self.assertEqual(self.door.health, config.DOOR_HEALTH)
+
+    def test_target_in_front_of_door_stops_bullet_before_door(self):
+        self.match.map.set_door_state(self.door, "closed")
+        put(self.actor, 688, 132, -math.pi / 2)
+        put(self.other, 688, 108)
+        with patch.object(self.match.rng, "uniform", return_value=0):
+            combat.fire_weapon(self.match, self.actor)
+        self.assertLess(self.other.hp, 100)
+        self.assertEqual(self.door.health, config.DOOR_HEALTH)
+
+    def test_breaking_unseen_door_does_not_update_memory(self):
+        self.assertTrue(self.match._act_on_door(self.actor, "long", "close_door"))
+        self.match.state_builder.build(self.actor)
+        self.actor.blind = 1
+        self.actor.set_weapon("awp")
+        with patch.object(self.match.rng, "uniform", return_value=0):
+            combat.fire_weapon(self.match, self.actor)
+        self.assertEqual(self.door.state, "broken")
+        state = self.match.state_builder.build(self.actor)
+        self.assertEqual(state["doors"][0]["state"], "closed")
+        self.assertEqual(state["nav"][self.door.r][self.door.c], 0)
+        self.actor.blind = 0
+        self.assertEqual(self.match.state_builder.build(self.actor)["doors"][0]["state"], "broken")
+
     def test_invalid_action_is_logged_without_changing_map(self):
         with patch("engine.match.get_log") as log:
             self.match._apply_action(self.actor, {"close_door": "missing"}, 0.01)

@@ -163,18 +163,8 @@ def fire_weapon(match, player: Player) -> None:
     end = (start[0] + math.cos(angle) * weapon.range,
            start[1] + math.sin(angle) * weapon.range)
 
-    # Стены: непростреливаемая останавливает пулю, простреливаемая гасит урон.
-    solid_t = 1.0
-    penalty = 1.0
-    for t, wall in match.map.ray_hits(start, end):
-        if wall.penetrable:
-            penalty *= weapon.penetration
-        else:
-            solid_t = t
-            break
-
     target: Optional[Player] = None
-    target_t = solid_t
+    target_t = 1.0
     for other in match.players:
         if other is player or not other.alive or other.side == player.side:
             continue
@@ -182,6 +172,26 @@ def fire_weapon(match, player: Player) -> None:
         if t is not None and t < target_t:
             target = other
             target_t = t
+
+    # Учитываем только препятствия до цели; твёрдая стена останавливает пулю.
+    solid_t = 1.0
+    penalty = 1.0
+    for t, wall in match.map.ray_hits(start, end):
+        if wall.penetrable:
+            if t < target_t:
+                penalty *= weapon.penetration
+            continue
+        solid_t = t
+        if t <= target_t:
+            target = None
+            door = next((item for item in match.map.doors
+                         if item.state == "closed" and item.rect == wall.rect), None)
+            if door is not None:
+                door.health -= weapon.damage * damage_falloff(t * weapon.range, weapon.range) * penalty
+                if door.health <= 0:
+                    match.map.set_door_state(door, "broken")
+                    match.add_sound(*door.pos, "breach", player.team, player.pid)
+        break
 
     if target is not None:
         impact = (start[0] + (end[0] - start[0]) * target_t,

@@ -75,6 +75,7 @@ class Door:
     r: int
     state: str = "open"
     initial_state: str = field(init=False)
+    health: float = field(default=config.DOOR_HEALTH, init=False)
 
     def __post_init__(self) -> None:
         if (not isinstance(self.id, str) or not self.id.strip() or
@@ -242,11 +243,14 @@ class GameMap:
         if not any(item is door for item in self.doors) or state not in ("open", "closed", "broken"):
             raise ValueError("Некорректная дверь или состояние")
         door.state = state
+        if state == "broken":
+            door.health = 0.0
         self._refresh_doors()
 
     def reset_doors(self) -> None:
         for door in self.doors:
             door.state = door.initial_state
+            door.health = config.DOOR_HEALTH
         self._refresh_doors()
 
     # ------------------------------------------------------------------

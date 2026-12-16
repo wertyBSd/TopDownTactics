@@ -86,6 +86,7 @@ KNIFE_REWARD = 300
 # дыхание/шаги и видно боковым зрением. Это спасает от «слепых» дуэлей.
 PROXIMITY_RADIUS = 56.0
 DOOR_INTERACT_RADIUS = 48.0
+DOOR_HEALTH = 80.0
 
 # Слух
 SHOT_HEAR_RADIUS = 950.0

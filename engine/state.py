@@ -242,6 +242,7 @@ class StateBuilder:
             "scope_speed_mult": config.SCOPE_SPEED_MULT,
             "scope_view_range": config.SCOPE_VIEW_RANGE,
             "scope_fov": config.SCOPE_FOV,
+            "door_health": config.DOOR_HEALTH,
             "defuse_time": config.DEFUSE_TIME,
             "defuse_kit_mult": config.DEFUSE_KIT_MULT,
             "armor_absorb": config.ARMOR_ABSORB,
