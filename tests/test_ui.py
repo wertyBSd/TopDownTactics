@@ -1,12 +1,15 @@
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pygame
 
 from ui.app import App
-from ui.renderer import MAP_H, MAP_W, Renderer, ray_end
+from ui.renderer import MAP_H, MAP_W, SCREEN_H, SCREEN_W, Renderer, ray_end
 from engine.loader import TeamSpec
+from engine.map import GameMap, Ladder
+from engine.match import Match
 from tests.helpers import make_match, make_spec
 
 
@@ -125,6 +128,46 @@ class MapInputTests(unittest.TestCase):
                                       int(site.y)))[:3] for offset in range(3)]
             expected = (122, 204, 122) if site in match.active_sites else (148, 154, 168)
             self.assertIn(expected, colors)
+
+    def test_elevation_and_ladders_are_drawn(self):
+        levels = [[0] * 40 for _ in range(24)]
+        levels[3][8] = 1
+        game_map = GameMap(levels=levels, ladders=[Ladder("stairs", (7, 3), (8, 3))])
+        surface = pygame.Surface((MAP_W, MAP_H))
+        Renderer.__new__(Renderer)._draw_elevation(surface, game_map)
+        self.assertNotEqual(surface.get_at((275, 120))[:3], (0, 0, 0))
+        self.assertEqual(surface.get_at((224, 120))[:3], (0, 0, 0))
+        self.assertEqual(surface.get_at((256, 112))[:3], (248, 211, 121))
+
+    def test_overlapping_players_on_different_levels_are_offset(self):
+        levels = [[0] * 40 for _ in range(24)]
+        levels[3][8] = 1
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
+                      game_map=GameMap(levels=levels))
+        self.addCleanup(match.close)
+        lower, upper = match.players
+        lower.x = upper.x = 272
+        lower.y = upper.y = 112
+        upper.level = 1
+        pygame.font.init()
+        font = pygame.font.Font(None, 14)
+        renderer = Renderer.__new__(Renderer)
+        renderer.fonts = SimpleNamespace(tiny=font, tiny_bold=font)
+        surface = pygame.Surface((MAP_W, MAP_H))
+        renderer._draw_players(surface, match)
+        self.assertNotEqual(surface.get_at((288, 96))[:3], (0, 0, 0))
+
+    def test_match_renders_elevated_map(self):
+        levels = [[0] * 40 for _ in range(24)]
+        levels[3][8] = 1
+        game_map = GameMap(levels=levels, ladders=[Ladder("stairs", (7, 3), (8, 3))])
+        match = Match(make_spec("alpha"), make_spec("beta"), team_size=1, game_map=game_map)
+        self.addCleanup(match.close)
+        pygame.font.init()
+        renderer = Renderer()
+        surface = pygame.Surface((SCREEN_W, SCREEN_H))
+        renderer.draw_match(surface, match)
+        self.assertIsNotNone(renderer._map_surface)
 
 
 if __name__ == "__main__":

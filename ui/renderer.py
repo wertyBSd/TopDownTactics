@@ -275,8 +275,48 @@ class Renderer:
         if self._map_surface is not None and self._map_id == id(game_map):
             return self._map_surface
         self._map_surface = city.paint_city(game_map, self.fonts)
+        self._draw_elevation(self._map_surface, game_map)
         self._map_id = id(game_map)
         return self._map_surface
+
+    def _draw_elevation(self, surface: pygame.Surface, game_map) -> None:
+        tile = game_map.tile_size
+        layer = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        rows, cols = len(game_map.levels), len(game_map.levels[0])
+        for r, row in enumerate(game_map.levels):
+            for c, level in enumerate(row):
+                if level != 1 or game_map.tiles[r][c] != 0:
+                    continue
+                x, y = c * tile, r * tile
+                pygame.draw.rect(layer, (120, 166, 199, 65), (x, y, tile, tile))
+                for dc, dr, start, end in (
+                    (0, -1, (x, y), (x + tile, y)),
+                    (0, 1, (x, y + tile - 1), (x + tile, y + tile - 1)),
+                    (-1, 0, (x, y), (x, y + tile)),
+                    (1, 0, (x + tile - 1, y), (x + tile - 1, y + tile)),
+                ):
+                    nc, nr = c + dc, r + dr
+                    if not (0 <= nr < rows and 0 <= nc < cols and
+                            game_map.levels[nr][nc] == 1 and game_map.tiles[nr][nc] == 0):
+                        pygame.draw.line(layer, (187, 220, 236, 210), start, end, 2)
+        surface.blit(layer, (0, 0))
+        for ladder in game_map.ladders:
+            low = ((ladder.lower[0] + 0.5) * tile, (ladder.lower[1] + 0.5) * tile)
+            high = ((ladder.upper[0] + 0.5) * tile, (ladder.upper[1] + 0.5) * tile)
+            dx, dy = (high[0] - low[0]) / tile, (high[1] - low[1]) / tile
+            px, py = -dy * 5, dx * 5
+            color = (248, 211, 121)
+            pygame.draw.line(surface, color, (low[0] + px, low[1] + py),
+                             (high[0] + px, high[1] + py), 2)
+            pygame.draw.line(surface, color, (low[0] - px, low[1] - py),
+                             (high[0] - px, high[1] - py), 2)
+            for fraction in (0.25, 0.5, 0.75):
+                x, y = low[0] + dx * tile * fraction, low[1] + dy * tile * fraction
+                pygame.draw.line(surface, color, (x + px, y + py), (x - px, y - py), 2)
+        for site in game_map.sites:
+            if site.level == 1:
+                draw_text(surface, self.fonts.tiny_bold, "1",
+                          (site.x + 14, site.y + 10), (255, 232, 150), shadow=True)
 
     # ------------------------------------------------------------------
     # Эффекты и боты
@@ -346,6 +386,9 @@ class Renderer:
             pos = (int(hostage.x + offset), int(hostage.y + offset))
             pygame.draw.circle(surface, (245, 215, 120), pos, 7)
             pygame.draw.circle(surface, (60, 50, 30), pos, 7, 1)
+            if hostage.level == 1:
+                draw_text(surface, self.fonts.tiny_bold, "1", (pos[0] + 8, pos[1] - 8),
+                          (255, 232, 150), shadow=True)
 
     def _draw_bomb(self, surface: pygame.Surface, match) -> None:
         bomb = match.bomb
@@ -371,6 +414,9 @@ class Renderer:
             pygame.draw.rect(surface, BOMB_COLOR, (x - 5, y - 5, 10, 10))
             draw_text(surface, self.fonts.tiny_bold, "C4", (x, y - 22),
                       (255, 190, 180), align="center", shadow=True)
+        if bomb.state in ("planted", "dropped") and bomb.level == 1:
+            draw_text(surface, self.fonts.tiny_bold, "1", (x + 10, y - 12),
+                      (255, 232, 150), shadow=True)
 
     def _draw_vip(self, surface: pygame.Surface, match) -> None:
         vip = match.player_by_id(match.vip_id)
@@ -386,14 +432,23 @@ class Renderer:
         for item in match.dropped_weapons:
             x, y = int(item.x), int(item.y)
             pygame.draw.line(surface, TEXT_DIM, (x - 8, y), (x + 8, y), 3)
-            draw_text(surface, self.fonts.tiny, item.weapon_key.upper(),
+            label = item.weapon_key.upper() + (" [1]" if item.level == 1 else "")
+            draw_text(surface, self.fonts.tiny, label,
                       (x, y + 3), TEXT_DIM, align="center", shadow=True)
 
     def _draw_players(self, surface: pygame.Surface, match) -> None:
-        for player in match.players:
+        elevated_map = any(1 in row for row in match.map.levels)
+        for player in sorted(match.players, key=lambda item: item.level):
             x, y = int(player.x), int(player.y)
             color = SIDE_COLORS[player.side]
             radius = int(config.PLAYER_RADIUS)
+            if player.level == 1 and any(
+                    other.alive and other.level == 0 and
+                    math.hypot(player.x - other.x, player.y - other.y) < 2 * radius
+                    for other in match.players):
+                x += 16
+                y -= 16
+                pygame.draw.line(surface, color, player.pos, (x, y), 1)
             if not player.alive:
                 # След от упавшего бойца.
                 pygame.draw.ellipse(surface, (48, 28, 26),
@@ -495,6 +550,9 @@ class Renderer:
                       player.weapon.name if player.has_weapon else "Нож",
                       (x, y + radius + 4), (194, 186, 172), align="center",
                       shadow=True)
+            if elevated_map:
+                draw_text(surface, self.fonts.tiny_bold, str(player.level),
+                          (x + radius + 5, y - radius - 5), (255, 232, 150), shadow=True)
 
     def _draw_effects(self, surface: pygame.Surface, match) -> None:
         for tracer in match.tracers:
