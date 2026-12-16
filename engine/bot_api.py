@@ -427,10 +427,11 @@ def find_path(
     sr = int(clamp(start[1] // tile, 0, rows - 1))
     gc = int(clamp(goal[0] // tile, 0, cols - 1))
     gr = int(clamp(goal[1] // tile, 0, rows - 1))
+    goal_cell_exact = (gc, gr)
     sc, sr = _nearest_walkable(state, sc, sr)
     gc, gr = _nearest_walkable(state, gc, gr)
     if (sc, sr) == (gc, gr):
-        return [goal]
+        return [goal] if walk_clear(state, start, goal, PATH_CLEARANCE) else []
 
     def heuristic(c: int, r: int) -> float:
         dx, dy = abs(c - gc), abs(r - gr)
@@ -484,8 +485,8 @@ def find_path(
 
     points = [((c + 0.5) * tile, (r + 0.5) * tile) for c, r in cells[1:]]
     if not points:
-        points = [goal]
-    else:
+        return []
+    if found and goal_cell == goal_cell_exact and point_walkable(state, goal, PATH_CLEARANCE):
         points[-1] = goal
     if not smooth:
         return points
@@ -507,6 +508,8 @@ def find_path(
                 furthest = probe
             else:
                 break
+        if not line_free(current, points[furthest]):
+            break
         result.append(points[furthest])
         current = points[furthest]
         index = furthest + 1
@@ -515,7 +518,19 @@ def find_path(
         # проход с запасом; иначе остаёмся на последней клетке пути.
         if line_free(current, points[-1]):
             result.append(points[-1])
-    return result or [goal]
+    return result
+
+
+def unreachable_sites(state: dict, start: Optional[Vec] = None) -> List[dict]:
+    """Возвращает точки, до центров которых не найден безопасный путь."""
+    origin = my_pos(state) if start is None else start
+    result = []
+    for site in state.get("sites", []):
+        target = tuple(site["pos"])
+        path = find_path(state, origin, target)
+        if not path or dist(path[-1], target) > 1e-6:
+            result.append(site)
+    return result
 
 
 class Navigator:
@@ -579,8 +594,9 @@ class Navigator:
         if not self.path:
             if dist(pos, goal) < self.arrive * 1.5:
                 return (0.0, 0.0)
-            # Аварийный прямой ход, если путь не найден.
-            return direction(pos, goal)
+            if not point_walkable(state, pos, PATH_CLEARANCE):
+                return direction(pos, goal)
+            return direction(pos, goal) if walk_clear(state, pos, goal, PATH_CLEARANCE) else (0.0, 0.0)
         return direction(pos, self.path[0])
 
 

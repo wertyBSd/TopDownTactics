@@ -115,6 +115,28 @@ class StaticStateTests(StateFixture):
 
 
 class PathfindingTests(StateFixture):
+    def test_unreachable_goal_returns_only_reachable_partial_path(self):
+        state = {
+            "nav": [[1, 1, 0, 1, 1] for _ in range(3)],
+            "walls": [{"x": 64, "y": 0, "w": 32, "h": 96}],
+            "map": {"width": 160, "height": 96, "tile": 32},
+            "me": {"pos": (16, 48)},
+            "sites": [{"name": "A", "pos": (48, 48)},
+                      {"name": "B", "pos": (112, 48)}],
+        }
+        goal = (112, 48)
+        for smooth in (False, True):
+            path = api.find_path(state, (16, 48), goal, smooth=smooth)
+            self.assertEqual(path, [(48.0, 48.0)])
+            self.assertNotEqual(path[-1], goal)
+        self.assertEqual([site["name"] for site in api.unreachable_sites(state)], ["B"])
+        state["me"]["pos"] = (48, 48)
+        self.assertEqual(api.find_path(state, (48, 48), goal), [])
+        self.assertEqual(api.Navigator().direction(state, goal), (0.0, 0.0))
+        blocked_goal = (80, 48)
+        path = api.find_path(state, (16, 48), blocked_goal, smooth=False)
+        self.assertNotIn(blocked_goal, path)
+
     def test_path_to_site(self):
         start = api.my_pos(self.state)
         goal = api.site_pos(self.state, "A")
