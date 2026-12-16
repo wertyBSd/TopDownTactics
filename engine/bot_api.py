@@ -194,12 +194,19 @@ def point_walkable(state: dict, pos: Vec, radius: float = 9.0) -> bool:
     walls = state.get("walls", ())
     width = state.get("map", {}).get("width", 1280)
     height = state.get("map", {}).get("height", 768)
-    if not (radius <= pos[0] <= width - radius and radius <= pos[1] <= height - radius):
+    x, y = pos
+    if not (radius <= x <= width - radius and radius <= y <= height - radius):
         return False
+    radius_sq = radius * radius
     for wall in walls:
-        cx = clamp(pos[0], wall["x"], wall["x"] + wall["w"])
-        cy = clamp(pos[1], wall["y"], wall["y"] + wall["h"])
-        if (pos[0] - cx) ** 2 + (pos[1] - cy) ** 2 < radius * radius:
+        wx, wy = wall["x"], wall["y"]
+        right, bottom = wx + wall["w"], wy + wall["h"]
+        if radius >= 0 and (x + radius <= wx or x - radius >= right or
+                            y + radius <= wy or y - radius >= bottom):
+            continue
+        cx = clamp(x, wx, right)
+        cy = clamp(y, wy, bottom)
+        if (x - cx) ** 2 + (y - cy) ** 2 < radius_sq:
             return False
     return True
 

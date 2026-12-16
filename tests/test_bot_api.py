@@ -58,6 +58,14 @@ class StaticStateTests(StateFixture):
         self.assertFalse(api.point_walkable(self.state, (-20, 400)))
         self.assertFalse(api.point_walkable(self.state, (400, 200)))
 
+    def test_point_walkable_preserves_wall_tangency_and_corner_clearance(self):
+        state = {"map": {"width": 300, "height": 300},
+                 "walls": [{"x": 100, "y": 100, "w": 10, "h": 10}]}
+        self.assertTrue(api.point_walkable(state, (90, 105), 10))
+        self.assertFalse(api.point_walkable(state, (90.01, 105), 10))
+        self.assertTrue(api.point_walkable(state, (94, 92), 10))
+        self.assertFalse(api.point_walkable(state, (94.01, 92), 10))
+
     def test_walk_clear(self):
         self.assertTrue(api.walk_clear(self.state, (1008, 144), (1072, 144)))
         self.assertFalse(api.walk_clear(self.state, (368, 368), (464, 368)))
