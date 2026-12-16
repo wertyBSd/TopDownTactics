@@ -642,29 +642,40 @@ class Match:
             return False
 
         data: Dict[str, object] = {"type": kind}
-        site = payload.get("site")
-        if isinstance(site, str) and site.strip().upper() in ("A", "B"):
+        if "site" in payload:
+            site = payload["site"]
+            if not isinstance(site, str) or site.strip().upper() not in ("A", "B"):
+                return False
             data["site"] = site.strip().upper()
-        count = payload.get("count")
-        if isinstance(count, (int, float)) and not isinstance(count, bool):
+        if "count" in payload:
+            count = payload["count"]
+            if not isinstance(count, (int, float)) or isinstance(count, bool):
+                return False
             try:
                 value = float(count)
-            except (TypeError, ValueError):
-                value = float("nan")
-            if math.isfinite(value):
-                data["count"] = max(0, min(9, int(value)))
-        pos = payload.get("pos")
-        if isinstance(pos, (tuple, list)) and len(pos) >= 2:
+            except OverflowError:
+                return False
+            if not math.isfinite(value):
+                return False
+            data["count"] = max(0, min(9, int(value)))
+        if "pos" in payload:
+            pos = payload["pos"]
+            if not isinstance(pos, (tuple, list)) or len(pos) < 2:
+                return False
             try:
                 px, py = float(pos[0]), float(pos[1])
-            except (TypeError, ValueError):
-                px, py = float("nan"), float("nan")
-            if (math.isfinite(px) and math.isfinite(py)
-                    and 0.0 <= px <= self.map.width and 0.0 <= py <= self.map.height):
-                data["pos"] = (px, py)
-        note = payload.get("note")
-        if isinstance(note, str) and note.strip():
-            data["note"] = note.strip()[:60]
+            except (TypeError, ValueError, OverflowError):
+                return False
+            if (not math.isfinite(px) or not math.isfinite(py)
+                    or not 0.0 <= px <= self.map.width or not 0.0 <= py <= self.map.height):
+                return False
+            data["pos"] = (px, py)
+        if "note" in payload:
+            note = payload["note"]
+            if not isinstance(note, str):
+                return False
+            if note.strip():
+                data["note"] = note.strip()[:60]
 
         player.radio_count += 1
         player.radio_time = self.time_total

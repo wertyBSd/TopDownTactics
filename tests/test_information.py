@@ -113,6 +113,18 @@ class RadioTests(unittest.TestCase):
     def test_invalid_type_is_rejected_without_exception(self):
         self.assertFalse(self.match.add_radio(self.sender, {"type": []}))
 
+    def test_invalid_optional_fields_are_rejected_without_consuming_limit(self):
+        for field in ({"site": "C"}, {"count": True}, {"count": float("inf")},
+                      {"count": 10 ** 400}, {"pos": (1, float("nan"))},
+                      {"pos": (10 ** 400, 1)}, {"note": 2}):
+            with self.subTest(field=field):
+                self.assertFalse(self.match.add_radio(
+                    self.sender, {"type": "contact", **field}
+                ))
+        self.assertEqual(self.sender.radio_count, 0)
+        self.assertEqual(self.match.radio, [])
+        self.assertTrue(self.match.add_radio(self.sender, {"type": "contact"}))
+
     def test_rejected_radio_action_is_logged(self):
         with patch("engine.match.get_log") as get_log:
             self.match._apply_action(self.sender, {"radio": {"type": []}}, config.TICK_DT)
