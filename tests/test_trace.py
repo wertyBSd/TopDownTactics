@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import main
 from engine import config
+from engine.loader import discover_bots
 from tests.helpers import IdleBot, make_spec
 
 
@@ -32,6 +33,18 @@ class TraceTests(unittest.TestCase):
                 original = path.read_text(encoding="utf-8")
                 self.assertEqual(main.main(args), 2)
                 self.assertEqual(path.read_text(encoding="utf-8"), original)
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
+                entries = [json.loads(line) for line in original.splitlines()]
+                call = next(entry for entry in entries if entry["type"] == "call")
+                call["state"]["me"]["hp"] = -1
+                path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 2)
+                entries = [json.loads(line) for line in original.splitlines()]
+                entries[-1]["result"]["score"] = [999, 999]
+                path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 2)
+                path.write_text("\n".join(original.splitlines()[:-1]) + "\n", encoding="utf-8")
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 2)
             events = [json.loads(line) for line in original.splitlines()]
             self.assertEqual(events[0]["type"], "header")
             self.assertEqual((events[0]["format_version"], events[0]["seed"]), (1, 12))
@@ -53,6 +66,36 @@ class TraceTests(unittest.TestCase):
     def test_trace_requires_match(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main.main(["--trace", "unused.jsonl"]), 2)
+            self.assertEqual(main.main(["--verify-trace", "unused.jsonl", "--seed", "1"]), 2)
+
+    def test_trace_with_bot_failure_is_explicitly_unsupported(self):
+        class BadBot(IdleBot):
+            def setup(self, info):
+                raise ValueError("failed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.jsonl"
+            specs = [make_spec("broken", BadBot), make_spec("idle")]
+            with patch.object(main, "discover_bots", return_value=specs), \
+                 patch.object(main, "_save_report", return_value=Path("report.txt")), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(main.main(["--match", "broken", "idle", "--trace", str(path)]), 0)
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 2)
+            self.assertIn("технических поражений", errors.getvalue())
+
+    def test_trace_replays_real_bots_with_random_active_site(self):
+        specs = [spec for spec in discover_bots() if spec.name in ("greedy_bot", "turtle_bot")]
+        self.assertEqual(len(specs), 2)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.jsonl"
+            with patch.object(main, "discover_bots", return_value=specs), \
+                 patch.object(main, "_save_report", return_value=Path("report.txt")), \
+                 patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2, WINS_TO_WIN=1), \
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main.main(["--match", "greedy_bot", "turtle_bot", "--seed", "8",
+                                            "--site-policy", "random", "--trace", str(path)]), 0)
+                self.assertEqual(main.main(["--verify-trace", str(path)]), 0)
 
 
 if __name__ == "__main__":

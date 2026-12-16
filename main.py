@@ -21,6 +21,7 @@ from engine import config
 from engine.benchmark import run_benchmark, run_ladder
 from engine.loader import TeamSpec, discover_bots
 from engine.match import Match, MatchResult
+from engine.replay import verify_replay
 from engine.round import REASON_LABELS
 from engine.scenarios import Scenario, benchmark_scenarios, load_scenarios
 from engine.tournament import Tournament
@@ -326,6 +327,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="сохранить отчёт о застреваниях (по умолчанию reports/stuck_report.md)")
     parser.add_argument("--trace", metavar="PATH",
                         help="записать наблюдения и ответы ботов в новый JSONL-файл")
+    parser.add_argument("--verify-trace", metavar="PATH",
+                        help="воспроизвести JSONL-журнал и проверить наблюдения и итог")
     parser.add_argument("--tournament", action="store_true",
                         help="провести круговой турнир в консоли")
     parser.add_argument("--bench", nargs=2, metavar=("TEAM_A", "TEAM_B"),
@@ -358,6 +361,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.verify_trace:
+        if (args.list_bots or args.match or args.tournament or args.bench or args.bench_ladder or
+                args.stuck_report is not None or args.trace is not None or
+                args.bench_scenarios or args.bench_suite or args.teams or args.seed is not None or
+                args.legacy_info or args.team_separation or args.mode != "bomb" or
+                args.site_policy != "all" or args.size != config.DEFAULT_TEAM_SIZE or
+                args.bench_seeds != 20):
+            print("--verify-trace нельзя совмещать с другими режимами.", file=sys.stderr)
+            return 2
+        try:
+            result = verify_replay(Path(args.verify_trace))
+        except (OSError, ValueError) as exc:
+            print(f"Ошибка воспроизведения: {exc}", file=sys.stderr)
+            return 2
+        print(f"Воспроизведение совпало: {result['teams'][0]} "
+              f"{result['score'][0]}:{result['score'][1]} {result['teams'][1]}")
+        return 0
     if args.bench_ladder and (args.list_bots or args.match or args.tournament or args.bench):
         print("--bench-ladder нельзя совмещать с другими режимами.", file=sys.stderr)
         return 2
