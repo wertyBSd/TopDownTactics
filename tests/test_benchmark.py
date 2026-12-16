@@ -209,6 +209,75 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(initial_tiles, [scenario.tiles[1][1]] * 2)
             self.assertEqual(scenario.tiles[1][1], self.scenario_data()["tiles"][1][1])
 
+    def test_asymmetric_rosters_follow_teams_through_side_swap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            raw["team_sizes"] = {"attack": 3, "defense": 5}
+            scenario = self.load_set(directory, [raw])[0]
+            observed = []
+
+            def finish(match):
+                initial = [(team.name, team.side, len(team.players)) for team in match.teams]
+                for team in match.teams:
+                    for player in team.players:
+                        self.assertEqual(player.runner.bot.info["team_size"], len(team.players))
+                        self.assertEqual(match.state_builder.build(player)["team_size"],
+                                         len(team.players))
+                match._start_round(config.SIDE_SWAP_AFTER + 1)
+                swapped = [(team.name, team.side, len(team.players)) for team in match.teams]
+                for team in match.teams:
+                    self.assertEqual([p.pos for p in team.players],
+                                     match.map.spawns_for(team.side)[:len(team.players)])
+                observed.append((initial, swapped))
+                return SimpleNamespace(to_dict=lambda: {
+                    "teams": [team.name for team in match.teams], "score": [0, 0],
+                    "winner": None, "draw": True,
+                })
+
+            with patch("engine.match.Match.run_to_end", finish):
+                report = run_benchmark(make_spec("alpha"), make_spec("beta"), 1, 4, 1,
+                                       scenario=scenario)
+            self.assertEqual(report["initial_side_sizes"], {"attack": 3, "defense": 5})
+            self.assertEqual(observed[0], (
+                [("alpha", config.ATTACK, 3), ("beta", config.DEFENSE, 5)],
+                [("alpha", config.DEFENSE, 3), ("beta", config.ATTACK, 5)]))
+            self.assertEqual(observed[1][0], [
+                ("beta", config.ATTACK, 3), ("alpha", config.DEFENSE, 5)])
+
+    def test_asymmetric_scenario_validation_and_real_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.scenario_data()
+            for sizes in ({"attack": 0, "defense": 5}, {"attack": True, "defense": 5},
+                          {"attack": 3}, {"attack": 3, "defense": 6}, [3, 5], None):
+                raw["team_sizes"] = sizes
+                with self.subTest(sizes=sizes), self.assertRaisesRegex(ValueError, "team_sizes"):
+                    self.load_set(directory, [raw])
+            raw["team_sizes"] = {"attack": 1, "defense": 2}
+            raw["attack_spawns"] = raw["attack_spawns"][:1]
+            with self.assertRaisesRegex(ValueError, "недостаточно"):
+                self.load_set(directory, [raw])
+            raw = self.scenario_data()
+            raw["team_sizes"] = {"attack": 1, "defense": 2}
+            scenario = self.load_set(directory, [raw])[0]
+            with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
+                                ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+                report = run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 4, 1,
+                                       scenario=scenario)
+            self.assertEqual(len(report["matches"]), 2)
+            self.assertEqual(report["initial_side_sizes"], {"attack": 1, "defense": 2})
+            self.assertTrue(all(not match["result"]["forfeits"] for match in report["matches"]))
+            with patch.object(main, "discover_bots", return_value=[
+                    make_spec("alpha"), make_spec("beta")]), \
+                 patch.object(config, "REPORTS_DIR", Path(directory)), \
+                 patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.01,
+                                ROUND_END_TIME=0.01, WINS_TO_WIN=1), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main.main(["--bench", "alpha", "beta", "--bench-seeds", "1",
+                                            "--bench-scenarios", str(Path(directory) / "scenarios.json")]), 0)
+            output = json.loads(next(Path(directory).glob("bench_*.json")).read_text(encoding="utf-8"))
+            self.assertEqual(output["scenarios"][0]["initial_side_sizes"],
+                             {"attack": 1, "defense": 2})
+
     def test_invalid_scenarios_are_rejected_before_benchmark(self):
         with tempfile.TemporaryDirectory() as directory:
             raw = self.scenario_data()

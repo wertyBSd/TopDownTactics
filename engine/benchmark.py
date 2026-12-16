@@ -45,6 +45,8 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
     for current_seed in range(seed, seed + seed_count):
         for first, second in ((team_a, team_b), (team_b, team_a)):
             map_args = {"game_map": scenario.create_map(team_size)} if scenario else {}
+            if scenario and scenario.team_sizes is not None:
+                map_args["team_sizes"] = scenario.team_sizes
             if site_policy == "random":
                 match = Match(first, second, team_size=team_size, seed=current_seed,
                               honest_info=honest_info, site_policy=site_policy, **map_args)
@@ -161,6 +163,11 @@ def run_benchmark(team_a: TeamSpec, team_b: TeamSpec, team_size: int,
         "scenario": scenario.name if scenario else "standard_match",
         "scenario_sha256": scenario.digest if scenario else None,
         "seed_start": seed, "seed_count": seed_count, "team_size": team_size,
+        "initial_side_sizes": (
+            {"attack": scenario.team_sizes[0], "defense": scenario.team_sizes[1]}
+            if scenario and scenario.team_sizes is not None else
+            {"attack": team_size, "defense": team_size}
+        ),
         "honest_info": honest_info,
         "mode": mode,
         "site_policy": site_policy,

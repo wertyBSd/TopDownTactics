@@ -58,8 +58,11 @@ class Scenario:
     digest: str
     doors: tuple[ScenarioDoor, ...] = ()
     covers: tuple[ScenarioCover, ...] = ()
+    team_sizes: tuple[int, int] | None = None
 
     def create_map(self, team_size: int) -> GameMap:
+        if self.team_sizes is not None:
+            team_size = max(self.team_sizes)
         if min(len(self.attack_spawns), len(self.defense_spawns)) < team_size:
             raise ValueError(f"{self.name}: недостаточно точек спавна для состава {team_size}")
         return GameMap(
@@ -138,10 +141,19 @@ def _parse_scenario(raw: Any) -> Scenario:
                 not isinstance(material, str) or material not in config.COVER_MATERIALS):
             raise ValueError(f"{name}: некорректное описание укрытия")
         covers.append(ScenarioCover(cover_id, cell[0], cell[1], material))
+    raw_sizes = raw.get("team_sizes")
+    team_sizes = None
+    if "team_sizes" in raw:
+        if (not isinstance(raw_sizes, dict) or set(raw_sizes) != {"attack", "defense"} or
+                any(type(value) is not int or not 1 <= value <= config.MAX_TEAM_SIZE
+                    for value in raw_sizes.values())):
+            raise ValueError(f"{name}: team_sizes должен задавать attack и defense от 1 до {config.MAX_TEAM_SIZE}")
+        team_sizes = (raw_sizes["attack"], raw_sizes["defense"])
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"),
                                       ensure_ascii=False).encode("utf-8")).hexdigest()
     scenario = Scenario(name, tuple(tuple(row) for row in tiles),
-                        spawns[0], spawns[1], tuple(sites), digest, tuple(doors), tuple(covers))
+                        spawns[0], spawns[1], tuple(sites), digest, tuple(doors), tuple(covers),
+                        team_sizes)
     scenario.create_map(1)
     return scenario
 

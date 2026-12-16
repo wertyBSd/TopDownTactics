@@ -94,6 +94,7 @@ class Match:
         game_map: Optional[GameMap] = None,
         mode: str = "bomb",
         site_policy: str = "all",
+        team_sizes: Optional[Tuple[int, int]] = None,
     ):
         if mode not in config.MATCH_MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
@@ -101,6 +102,10 @@ class Match:
             raise ValueError(f"Неизвестный выбор точек: {site_policy}")
         if site_policy == "random" and mode != "bomb":
             raise ValueError("Случайная точка доступна только в режиме бомбы")
+        if team_sizes is not None and (
+                len(team_sizes) != 2 or any(type(size) is not int or
+                    not 1 <= size <= config.MAX_TEAM_SIZE for size in team_sizes)):
+            raise ValueError("Некорректные размеры команд")
         self.mode = mode
         self.site_policy = site_policy
         self.seed = int(seed if seed is not None else random.randrange(1, 10 ** 9))
@@ -113,6 +118,9 @@ class Match:
                 not self.map.walkable_circle(*self.map.sites[0].pos, config.PLAYER_RADIUS)):
             raise ValueError("Точка заложника или эвакуации VIP недоступна")
         self.team_size = int(team_size)
+        self.team_sizes = team_sizes if team_sizes is not None else (self.team_size, self.team_size)
+        if team_sizes is not None and min(len(self.map.attack_spawns), len(self.map.defense_spawns)) < max(team_sizes):
+            raise ValueError("Недостаточно точек спавна для смены сторон")
         self.bot_timeout = bot_timeout
         # Честная информация: звук — направление, зрение не шарится
         # автоматически, бомба известна только по контакту/писку.
@@ -179,9 +187,10 @@ class Match:
     def _create_players(self, team_a: TeamSpec, team_b: TeamSpec) -> None:
         pid = 0
         for team_index, (team, spec) in enumerate(zip(self.teams, (team_a, team_b))):
-            bundle = instantiate_team(spec, self.team_size, self.seed + team_index * 101)
+            size = self.team_sizes[team_index]
+            bundle = instantiate_team(spec, size, self.seed + team_index * 101)
             team.bundle = bundle
-            for index in range(self.team_size):
+            for index in range(size):
                 runner = bundle.runners[index] if index < len(bundle.runners) else None
                 player = Player(
                     pid=pid,
