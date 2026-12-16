@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from engine.benchmark import run_benchmark
 from engine import config
+from engine.loader import discover_bots
 from engine.map import GameMap
 from engine.match import Match
 from engine import round as round_rules
@@ -102,6 +103,17 @@ class BenchmarkTests(unittest.TestCase):
             run_benchmark(make_spec("alpha"), make_spec("beta"), 3, 1, 0)
         with self.assertRaises(ValueError):
             run_benchmark(make_spec("alpha"), make_spec("alpha"), 3, 1, 1)
+
+    def test_builtin_baselines_run_real_benchmark_without_errors(self):
+        specs = {spec.name: spec for spec in discover_bots()}
+        self.assertTrue(specs["greedy_bot"].ok)
+        self.assertTrue(specs["turtle_bot"].ok)
+        with patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=0.2,
+                            ROUND_END_TIME=0.01, WINS_TO_WIN=1):
+            report = run_benchmark(specs["greedy_bot"], specs["turtle_bot"], 1, 4, 1)
+        self.assertTrue(all(not entry["result"]["forfeits"] for entry in report["matches"]))
+        self.assertEqual(report["summary"]["greedy_bot"]["errors"], 0)
+        self.assertEqual(report["summary"]["turtle_bot"]["errors"], 0)
 
     def test_clean_statistics_exclude_both_sides_of_failed_seed(self):
         class FakeMatch:

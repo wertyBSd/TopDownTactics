@@ -2,7 +2,7 @@ import copy
 import math
 import unittest
 
-from bots import random_bot, rusher_bot, sniper_bot, tactical_bot, template_bot
+from bots import greedy_bot, random_bot, rusher_bot, sniper_bot, tactical_bot, template_bot, turtle_bot
 from engine import bot_api as api
 from engine.match import Match
 from engine.weapons import WEAPONS, current_spread
@@ -91,7 +91,7 @@ class StaticStateTests(StateFixture):
         state["enemies"] = []
         state["me"]["pos"] = first["pos"]
         self.assertIsNone(api.in_active_site(state))
-        for module in (random_bot, rusher_bot, sniper_bot, tactical_bot, template_bot):
+        for module in (random_bot, rusher_bot, sniper_bot, tactical_bot, template_bot, turtle_bot):
             with self.subTest(bot=module.__name__):
                 bot = module.Bot()
                 bot.setup({"seed": 3, "index": 0})
@@ -104,6 +104,26 @@ class StaticStateTests(StateFixture):
                 state["me"]["pos"] = first["pos"]
         state["sites"] = [{"name": "A", "pos": first["pos"], "radius": first["radius"]}]
         self.assertEqual(api.in_active_site(state)["name"], "A")
+
+    def test_baseline_bots_pursue_or_hold_and_plant(self):
+        state = copy.deepcopy(self.state)
+        state["me"]["has_bomb"] = True
+        state["me"]["side"] = "attack"
+        state["enemies"] = [{"pos": (700, 400)}]
+        greedy, turtle = greedy_bot.Bot(), turtle_bot.Bot()
+        turtle.setup({"index": 0})
+        greedy.on_round_start(state)
+        turtle.on_round_start(state)
+        self.assertIn("move", greedy.update(state))
+        self.assertNotIn("move", turtle.update(state))
+        self.assertTrue(turtle.update(state)["shoot"])
+        state["enemies"] = []
+        state["sites"][0]["active"] = False
+        state["sites"][1]["active"] = True
+        state["me"]["pos"] = state["sites"][1]["pos"]
+        for bot in (greedy, turtle):
+            bot.on_round_start(state)
+            self.assertTrue(bot.update(state)["plant"])
 
     def test_distance_direction_angle(self):
         self.assertAlmostEqual(api.dist((0, 0), (3, 4)), 5.0)
