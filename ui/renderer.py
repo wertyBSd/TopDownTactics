@@ -17,6 +17,7 @@ from engine import config
 from engine.geometry import v_dist
 from engine.map import COLS, ROWS, TILE
 from engine.round import REASON_LABELS
+from . import city
 
 # ---------------------------------------------------------------------------
 # Размеры окна
@@ -32,12 +33,6 @@ SCREEN_H = 800
 # ---------------------------------------------------------------------------
 BG = (14, 15, 20)
 VOID = (9, 10, 14)
-FLOOR_A = (33, 36, 44)
-FLOOR_B = (36, 39, 48)
-WALL = (64, 68, 82)
-WALL_EDGE = (90, 96, 114)
-WOOD = (118, 88, 56)
-WOOD_EDGE = (158, 122, 76)
 PANEL_BG = (20, 22, 29)
 PANEL_LINE = (42, 46, 58)
 TEXT = (228, 231, 238)
@@ -193,6 +188,86 @@ class Renderer:
         self._map_id = None
         self._cone_layer = pygame.Surface((MAP_W, MAP_H), pygame.SRCALPHA)
         self._fx_layer = pygame.Surface((MAP_W, MAP_H), pygame.SRCALPHA)
+        self._world = pygame.Surface((MAP_W, MAP_H))
+        self.camera_zoom = 1.0
+        self.camera_x = MAP_W / 2.0
+        self.camera_y = MAP_H / 2.0
+        self.min_zoom = 0.55
+        self.max_zoom = 2.6
+
+    # ------------------------------------------------------------------
+    # Камера
+    # ------------------------------------------------------------------
+    def reset_camera(self) -> None:
+        self.camera_zoom = 1.0
+        self.camera_x = MAP_W / 2.0
+        self.camera_y = MAP_H / 2.0
+
+    def _clamp_camera(self) -> None:
+        zoom = self.camera_zoom
+        visible_w = MAP_W / zoom
+        visible_h = MAP_H / zoom
+        if visible_w >= MAP_W:
+            self.camera_x = MAP_W / 2.0
+        else:
+            half = visible_w / 2.0
+            self.camera_x = max(half, min(MAP_W - half, self.camera_x))
+        if visible_h >= MAP_H:
+            self.camera_y = MAP_H / 2.0
+        else:
+            half = visible_h / 2.0
+            self.camera_y = max(half, min(MAP_H - half, self.camera_y))
+
+    def world_to_screen(self, x: float, y: float) -> Tuple[float, float]:
+        zoom = self.camera_zoom
+        if zoom < 1.0:
+            width = MAP_W * zoom
+            height = MAP_H * zoom
+            offset_x = (MAP_W - width) / 2.0
+            offset_y = (MAP_H - height) / 2.0
+            return (offset_x + x * zoom, offset_y + y * zoom)
+        self._clamp_camera()
+        visible_w = MAP_W / zoom
+        visible_h = MAP_H / zoom
+        left = self.camera_x - visible_w / 2.0
+        top = self.camera_y - visible_h / 2.0
+        return ((x - left) * zoom, (y - top) * zoom)
+
+    def screen_to_world(self, x: float, y: float,
+                       zoom: Optional[float] = None) -> Tuple[float, float]:
+        zoom = self.camera_zoom if zoom is None else zoom
+        if zoom < 1.0:
+            width = MAP_W * zoom
+            height = MAP_H * zoom
+            offset_x = (MAP_W - width) / 2.0
+            offset_y = (MAP_H - height) / 2.0
+            return ((x - offset_x) / zoom, (y - offset_y) / zoom)
+        self._clamp_camera()
+        visible_w = MAP_W / zoom
+        visible_h = MAP_H / zoom
+        left = self.camera_x - visible_w / 2.0
+        top = self.camera_y - visible_h / 2.0
+        return (left + x / zoom, top + y / zoom)
+
+    def zoom_at(self, factor: float,
+                screen_pos: Optional[Tuple[float, float]] = None) -> None:
+        old = self.camera_zoom
+        new = max(self.min_zoom, min(self.max_zoom, old * factor))
+        if abs(new - old) < 1e-4:
+            return
+        if screen_pos is not None and new >= 1.0:
+            world_x, world_y = self.screen_to_world(screen_pos[0], screen_pos[1], old)
+            self.camera_zoom = new
+            self.camera_x = world_x - screen_pos[0] / new + MAP_W / (2.0 * new)
+            self.camera_y = world_y - screen_pos[1] / new + MAP_H / (2.0 * new)
+        else:
+            self.camera_zoom = new
+        self._clamp_camera()
+
+    def pan(self, dx: float, dy: float) -> None:
+        self.camera_x += dx
+        self.camera_y += dy
+        self._clamp_camera()
 
     # ------------------------------------------------------------------
     # Статическая карта
@@ -200,57 +275,9 @@ class Renderer:
     def _ensure_map(self, game_map) -> pygame.Surface:
         if self._map_surface is not None and self._map_id == id(game_map):
             return self._map_surface
-        surface = pygame.Surface((MAP_W, MAP_H))
-        surface.fill(VOID)
-        for r in range(ROWS):
-            for c in range(COLS):
-                if game_map.tiles[r][c] == 0:
-                    color = FLOOR_A if (r + c) % 2 == 0 else FLOOR_B
-                    pygame.draw.rect(surface, color, (c * TILE, r * TILE, TILE, TILE))
-        for wall in game_map.walls:
-            rect = pygame.Rect(int(wall.x), int(wall.y), int(wall.w), int(wall.h))
-            if wall.penetrable:
-                pygame.draw.rect(surface, WOOD, rect)
-                pygame.draw.rect(surface, WOOD_EDGE, rect, 2)
-                for offset in range(8, int(wall.h), 12):
-                    pygame.draw.line(surface, _scale(WOOD_EDGE, 0.75),
-                                     (rect.x + 3, rect.y + offset),
-                                     (rect.right - 3, rect.y + offset), 1)
-            else:
-                pygame.draw.rect(surface, WALL, rect)
-                pygame.draw.rect(surface, WALL_EDGE, rect, 2)
-
-        # Пленты и точки спавна рисуем на альфа-слое поверх пола.
-        overlay = pygame.Surface((MAP_W, MAP_H), pygame.SRCALPHA)
-        for site in game_map.sites:
-            cx, cy = int(site.x), int(site.y)
-            radius = int(site.radius)
-            pygame.draw.circle(overlay, (235, 128, 58, 26), (cx, cy), radius)
-            pygame.draw.circle(overlay, (235, 150, 80, 140), (cx, cy), radius, 2)
-            pygame.draw.circle(overlay, (235, 150, 80, 80), (cx, cy), radius - 8, 1)
-            letter = self.fonts.huge.render(site.name, True, (240, 170, 100))
-            letter.set_alpha(80)
-            rect = letter.get_rect(center=(cx, cy))
-            overlay.blit(letter, rect)
-        for side, spawns in ((config.ATTACK, game_map.attack_spawns),
-                             (config.DEFENSE, game_map.defense_spawns)):
-            color = SIDE_COLORS[side]
-            for x, y in spawns:
-                pygame.draw.circle(overlay, (*color, 90), (int(x), int(y)), 10, 2)
-                pygame.draw.line(overlay, (*color, 90),
-                                 (int(x) - 6, int(y) + 6), (int(x), int(y) + 1), 2)
-                pygame.draw.line(overlay, (*color, 90),
-                                 (int(x) + 6, int(y) + 6), (int(x), int(y) + 1), 2)
-            label = self.fonts.small_bold.render(
-                "T" if side == config.ATTACK else "CT", True, color)
-            label.set_alpha(110)
-            x0, y0 = spawns[-1]
-            overlay.blit(label, (int(x0) + 12, int(y0) - 10))
-
-        surface.blit(overlay, (0, 0))
-        self._map_surface = surface
+        self._map_surface = city.paint_city(game_map, self.fonts)
         self._map_id = id(game_map)
-        return surface
+        return self._map_surface
 
     # ------------------------------------------------------------------
     # Эффекты и боты
@@ -296,41 +323,107 @@ class Renderer:
 
     def _draw_players(self, surface: pygame.Surface, match) -> None:
         for player in match.players:
-            if not player.alive:
-                continue
             x, y = int(player.x), int(player.y)
             color = SIDE_COLORS[player.side]
             radius = int(config.PLAYER_RADIUS)
-            pygame.draw.circle(surface, (8, 9, 12), (x, y), radius + 3)
-            pygame.draw.circle(surface, color, (x, y), radius)
-            pygame.draw.circle(surface, _scale(color, 1.35), (x, y), radius, 2)
-            end = (x + math.cos(player.angle) * (radius + 9),
-                   y + math.sin(player.angle) * (radius + 9))
-            pygame.draw.line(surface, WHITE, (x, y), end, 2)
+            if not player.alive:
+                # След от упавшего бойца.
+                pygame.draw.ellipse(surface, (48, 28, 26),
+                                    (x - 9, y - 5, 18, 11))
+                pygame.draw.ellipse(surface, (34, 20, 19),
+                                    (x - 4, y - 2, 9, 6))
+                continue
+
+            angle = player.angle
+            ux, uy = math.cos(angle), math.sin(angle)
+            px, py = -uy, ux
+            pygame.draw.ellipse(surface, (22, 19, 16), (x - 10, y - 2, 22, 14))
+            pygame.draw.circle(surface, (12, 12, 14), (x, y), radius + 3)
+            pygame.draw.circle(surface, _scale(color, 0.62), (x, y), radius)
+            pygame.draw.circle(surface, color, (x, y), radius - 2)
+            pygame.draw.circle(surface, _scale(color, 1.18), (x, y), radius - 2, 1)
+            # Бронежилет.
+            pygame.draw.circle(surface, _scale(color, 0.5), (x, y), radius - 5, 2)
+            # Голова в каске.
+            pygame.draw.circle(surface, (30, 27, 24), (x, y), 6)
+            pygame.draw.circle(surface, _scale(color, 1.12), (x, y), 5)
+            pygame.draw.circle(surface, _scale(color, 1.6), (x - 1, y - 1), 2)
+
+            # Оружие в руках.
+            start = 4.0
+            length = 17.0
+            width = 3.0
+            points = [
+                (x + ux * start + px * width, y + uy * start + py * width),
+                (x + ux * length + px * width, y + uy * length + py * width),
+                (x + ux * length - px * width, y + uy * length - py * width),
+                (x + ux * start - px * width, y + uy * start - py * width),
+            ]
+            pygame.draw.polygon(surface, (34, 32, 30), points)
+            tip = (x + ux * length, y + uy * length)
+            pygame.draw.circle(surface, (108, 103, 94),
+                               (int(tip[0]), int(tip[1])), 2)
+            pygame.draw.circle(surface, (224, 218, 202),
+                               (int(x + ux * 5 + px * 4),
+                                int(y + uy * 5 + py * 4)), 2)
+            pygame.draw.circle(surface, (224, 218, 202),
+                               (int(x + ux * 5 - px * 4),
+                                int(y + uy * 5 - py * 4)), 2)
 
             if player.has_bomb:
-                pygame.draw.rect(surface, (245, 215, 90), (x - 4, y - 4, 8, 8))
-                pygame.draw.rect(surface, (60, 48, 10), (x - 4, y - 4, 8, 8), 1)
+                bx = int(x - ux * 7)
+                by = int(y - uy * 7)
+                pygame.draw.rect(surface, (238, 206, 82),
+                                 (bx - 4, by - 4, 9, 9), border_radius=2)
+                pygame.draw.rect(surface, (78, 60, 20),
+                                 (bx - 4, by - 4, 9, 9), 1, border_radius=2)
+                pygame.draw.line(surface, (78, 60, 20),
+                                 (bx - 2, by), (bx + 3, by), 1)
 
             if player.blind > 0:
-                pygame.draw.circle(surface, (255, 255, 255), (x, y), radius + 6, 2)
+                pygame.draw.circle(surface, (255, 255, 255), (x, y),
+                                   radius + 6, 2)
+
+            # Прогресс закладки / разминирования / перезарядки.
+            if player.is_planting:
+                progress = player.plant_progress / config.PLANT_TIME
+                pygame.draw.arc(surface, WARN,
+                                (x - 17, y - 17, 34, 34),
+                                -math.pi / 2,
+                                -math.pi / 2 + progress * math.tau, 3)
+            elif player.is_defusing:
+                progress = player.defuse_progress / config.DEFUSE_TIME
+                pygame.draw.arc(surface, GOOD,
+                                (x - 17, y - 17, 34, 34),
+                                -math.pi / 2,
+                                -math.pi / 2 + progress * math.tau, 3)
+            elif player.reloading:
+                progress = 1.0 - player.reload_timer / max(0.05, player.weapon.reload)
+                pygame.draw.arc(surface, (120, 160, 220),
+                                (x - 15, y - 15, 30, 30),
+                                -math.pi / 2,
+                                -math.pi / 2 + max(0.0, progress) * math.tau, 2)
 
             # HP и броня.
-            bar_w = 34
+            bar_w = 38
             bx = x - bar_w // 2
-            by = y - radius - 20
-            pygame.draw.rect(surface, (10, 11, 14), (bx - 1, by - 1, bar_w + 2, 6))
+            by = y - radius - 22
+            pygame.draw.rect(surface, (10, 11, 14), (bx - 1, by - 1, bar_w + 2, 6),
+                             border_radius=2)
             ratio = max(0.0, min(1.0, player.hp / config.PLAYER_HP))
             hp_color = GOOD if ratio > 0.55 else WARN if ratio > 0.25 else BAD
-            pygame.draw.rect(surface, hp_color, (bx, by, int(bar_w * ratio), 4))
+            pygame.draw.rect(surface, hp_color, (bx, by, int(bar_w * ratio), 4),
+                             border_radius=1)
             if player.armor > 0:
-                pygame.draw.rect(surface, (120, 160, 220), (bx, by + 5, bar_w, 2))
+                pygame.draw.rect(surface, (120, 160, 220),
+                                 (bx, by + 5, int(bar_w * player.armor / 100), 2))
 
-            name = ellipsize(self.fonts.tiny_bold, player.name, 110)
+            name = ellipsize(self.fonts.tiny_bold, player.name, 116)
             draw_text(surface, self.fonts.tiny_bold, name,
-                      (x, by - 16), (225, 228, 236), align="center", shadow=True)
+                      (x, by - 16), (238, 232, 220), align="center", shadow=True)
             draw_text(surface, self.fonts.tiny, player.weapon.name,
-                      (x, y + radius + 4), TEXT_DIM, align="center", shadow=True)
+                      (x, y + radius + 4), (194, 186, 172), align="center",
+                      shadow=True)
 
     def _draw_effects(self, surface: pygame.Surface, match) -> None:
         for tracer in match.tracers:
@@ -340,16 +433,30 @@ class Renderer:
                 color = _scale(color, 0.6 + 0.6 * alpha)
             else:
                 color = _scale(color, 0.45 + 0.55 * alpha)
-            pygame.draw.line(surface, color,
+            pygame.draw.line(surface, _scale(color, 0.75),
                              (tracer["x1"], tracer["y1"]),
-                             (tracer["x2"], tracer["y2"]), 2 if tracer["hit"] else 1)
+                             (tracer["x2"], tracer["y2"]), 3 if tracer["hit"] else 2)
+            pygame.draw.line(surface, _scale((255, 248, 222), 0.35 + 0.65 * alpha),
+                             (tracer["x1"], tracer["y1"]),
+                             (tracer["x2"], tracer["y2"]), 1)
+            if alpha > 0.55:
+                mx, my = int(tracer["x1"]), int(tracer["y1"])
+                radius = 4 + int(5 * alpha)
+                pygame.draw.circle(surface, (255, 190, 84), (mx, my), radius)
+                pygame.draw.circle(surface, (255, 246, 206), (mx, my),
+                                   max(2, radius // 2))
 
         for impact in match.impacts:
             alpha = max(0.0, min(1.0, impact["ttl"] / 0.35))
             radius = 3 if impact["kind"] == "blood" else 2
             color = (220, 70, 60) if impact["kind"] == "blood" else (240, 214, 140)
+            x, y = int(impact["x"]), int(impact["y"])
             pygame.draw.circle(surface, _scale(color, 0.5 + 0.5 * alpha),
-                               (int(impact["x"]), int(impact["y"])), radius)
+                               (x, y), radius)
+            if impact["kind"] != "blood" and alpha > 0.45:
+                for dx, dy in ((-3, -3), (3, -3), (-3, 3), (3, 3)):
+                    pygame.draw.line(surface, (255, 234, 174), (x, y),
+                                     (x + dx, y + dy), 1)
 
         layer = self._fx_layer
         layer.fill((0, 0, 0, 0))
@@ -389,25 +496,36 @@ class Renderer:
     # HUD
     # ------------------------------------------------------------------
     def _draw_topbar(self, surface: pygame.Surface, match) -> None:
-        bar = pygame.Surface((MAP_W, 56), pygame.SRCALPHA)
-        bar.fill((8, 9, 13, 175))
+        bar_h = 66
+        bar = pygame.Surface((MAP_W, bar_h), pygame.SRCALPHA)
+        bar.fill((8, 8, 11, 192))
         surface.blit(bar, (0, 0))
+        pygame.draw.line(surface, (62, 54, 45), (0, bar_h - 1),
+                         (MAP_W, bar_h - 1), 1)
         team0, team1 = match.teams
         color0 = SIDE_COLORS[team0.side]
         color1 = SIDE_COLORS[team1.side]
+        pygame.draw.rect(surface, color0, (0, 0, 4, bar_h))
+        pygame.draw.rect(surface, color1, (MAP_W - 4, 0, 4, bar_h))
 
-        draw_text(surface, self.fonts.h2, team0.name, (24, 14), color0, shadow=True)
+        name0 = ellipsize(self.fonts.h2, team0.name, 300)
+        name1 = ellipsize(self.fonts.h2, team1.name, 300)
+        draw_text(surface, self.fonts.h2, name0, (24, 8), color0, shadow=True)
         draw_text(surface, self.fonts.small, config.SIDE_LABELS[team0.side],
-                  (24, 44), TEXT_DIM)
-        draw_text(surface, self.fonts.h1, str(team0.score), (MAP_W // 2 - 74, 12),
-                  color0, align="right", shadow=True)
-
-        draw_text(surface, self.fonts.h1, str(team1.score), (MAP_W // 2 + 74, 12),
-                  color1, align="left", shadow=True)
-        draw_text(surface, self.fonts.h2, team1.name, (MAP_W - 24, 14), color1,
+                  (24, 40), TEXT_DIM)
+        draw_text(surface, self.fonts.h2, name1, (MAP_W - 24, 8), color1,
                   align="right", shadow=True)
         draw_text(surface, self.fonts.small, config.SIDE_LABELS[team1.side],
-                  (MAP_W - 24, 44), TEXT_DIM, align="right")
+                  (MAP_W - 24, 40), TEXT_DIM, align="right")
+
+        panel = pygame.Rect(MAP_W // 2 - 150, 4, 300, 58)
+        pygame.draw.rect(surface, (14, 14, 18), panel, border_radius=8)
+        pygame.draw.rect(surface, (70, 62, 52), panel, 1, border_radius=8)
+
+        draw_text(surface, self.fonts.h1, str(team0.score),
+                  (panel.x - 16, 12), color0, align="right", shadow=True)
+        draw_text(surface, self.fonts.h1, str(team1.score),
+                  (panel.right + 16, 12), color1, align="left", shadow=True)
 
         state = match.round_state
         if state.phase == "buy":
@@ -416,21 +534,26 @@ class Renderer:
             phase = f"{int(state.time_left // 60)}:{int(state.time_left % 60):02d}"
         else:
             phase = "КОНЕЦ РАУНДА"
-        draw_text(surface, self.fonts.small_bold, f"РАУНД {state.number} / {config.MATCH_MAX_ROUNDS}",
-                  (MAP_W // 2, 12), TEXT_DIM, align="center")
-        draw_text(surface, self.fonts.h2, phase, (MAP_W // 2, 30), TEXT, align="center")
+        draw_text(surface, self.fonts.small_bold,
+                  f"РАУНД {state.number} / {config.MATCH_MAX_ROUNDS}",
+                  (panel.centerx, 7), TEXT_DIM, align="center")
+        draw_text(surface, self.fonts.h2, phase, (panel.centerx, 22), TEXT,
+                  align="center")
+        draw_text(surface, self.fonts.tiny, city.MAP_LABEL,
+                  (panel.centerx, 50), (176, 156, 128), align="center")
 
-        # Счётчик живых.
-        alive_t = len([p for p in match.players if p.side == config.ATTACK and p.alive])
-        alive_ct = len([p for p in match.players if p.side == config.DEFENSE and p.alive])
+        alive_t = len([p for p in match.players
+                       if p.side == config.ATTACK and p.alive])
+        alive_ct = len([p for p in match.players
+                        if p.side == config.DEFENSE and p.alive])
         draw_text(surface, self.fonts.small_bold, f"живых {alive_t}",
-                  (MAP_W // 2 - 150, 20), SIDE_COLORS[config.ATTACK], align="right")
+                  (panel.x - 64, 26), SIDE_COLORS[config.ATTACK], align="right")
         draw_text(surface, self.fonts.small_bold, f"живых {alive_ct}",
-                  (MAP_W // 2 + 150, 20), SIDE_COLORS[config.DEFENSE])
+                  (panel.right + 64, 26), SIDE_COLORS[config.DEFENSE])
 
     def _draw_killfeed(self, surface: pygame.Surface, match) -> None:
         x = MAP_W - 14
-        y = 64
+        y = 74
         for entry in reversed(match.killfeed[-6:]):
             alpha = max(0.0, min(1.0, entry["ttl"] / 6.0))
             alpha = int(120 + 135 * alpha)
@@ -485,6 +608,7 @@ class Renderer:
         standings: Optional[Sequence] = None,
         progress: Optional[Tuple[int, int]] = None,
         protocol_path: Optional[str] = None,
+        zoom: int = 100,
     ) -> None:
         panel = pygame.Rect(MAP_W, 0, PANEL_W, SCREEN_H)
         pygame.draw.rect(surface, PANEL_BG, panel)
@@ -544,13 +668,19 @@ class Renderer:
             y += 6
 
         # Подсказки всегда прижаты к низу панели.
-        hints = [f"Скорость: {speed_label}"]
+        hints = [f"Скорость: {speed_label} · масштаб: {zoom}%"]
         if paused:
             hints.append("ПАУЗА")
-        hints += ["1/2/5 — скорость · 0 — мгновенно",
-                  "ПРОБЕЛ — пауза · ESC — меню"]
+        hints += [
+            "1/2/5 — темп · 0 — мгновенно",
+            "Колесо / +− — масштаб",
+            "Стрелки / ПКМ — камера · C — центр",
+            "F11 — полный экран · ПРОБЕЛ — пауза",
+        ]
         if standings is not None:
-            hints.append("P — сохранить протокол")
+            hints.append("P — протокол · ESC — меню")
+        else:
+            hints.append("ESC — меню")
         hint_top = SCREEN_H - 12 - len(hints) * 17
         hy = hint_top
         for line in hints:
@@ -611,6 +741,37 @@ class Renderer:
                     ty += row_h
 
     # ------------------------------------------------------------------
+    # Мир и камера
+    # ------------------------------------------------------------------
+    def _present_world(self, surface: pygame.Surface) -> None:
+        surface.fill(VOID, (0, 0, MAP_W, MAP_H))
+        zoom = self.camera_zoom
+        if zoom < 0.995:
+            width = max(1, int(MAP_W * zoom))
+            height = max(1, int(MAP_H * zoom))
+            image = pygame.transform.smoothscale(self._world, (width, height))
+            x = (MAP_W - width) // 2
+            y = (MAP_H - height) // 2
+            pygame.draw.rect(surface, (34, 30, 28),
+                             (x - 4, y - 4, width + 8, height + 8), 2)
+            surface.blit(image, (x, y))
+        elif zoom < 1.005:
+            surface.blit(self._world, (0, 0))
+        else:
+            self._clamp_camera()
+            visible_w = MAP_W / zoom
+            visible_h = MAP_H / zoom
+            left = self.camera_x - visible_w / 2.0
+            top = self.camera_y - visible_h / 2.0
+            source = pygame.Rect(int(round(left)), int(round(top)),
+                                 max(2, int(round(visible_w))),
+                                 max(2, int(round(visible_h))))
+            source.clamp_ip(pygame.Rect(0, 0, MAP_W, MAP_H))
+            chunk = self._world.subsurface(source)
+            image = pygame.transform.smoothscale(chunk, (MAP_W, MAP_H))
+            surface.blit(image, (0, 0))
+
+    # ------------------------------------------------------------------
     # Публичные методы
     # ------------------------------------------------------------------
     def draw_match(
@@ -625,24 +786,26 @@ class Renderer:
         finished_overlay: bool = True,
     ) -> None:
         surface.fill(BG)
-        surface.blit(self._ensure_map(match.map), (0, 0))
+        self._world.blit(self._ensure_map(match.map), (0, 0))
 
         self._cone_layer.fill((0, 0, 0, 0))
         # Конусы союзников ярче, врагов — бледнее.
         for player in match.players:
             if player.alive:
                 self._draw_cone(self._cone_layer, match, player)
-        surface.blit(self._cone_layer, (0, 0))
+        self._world.blit(self._cone_layer, (0, 0))
 
-        self._draw_bomb(surface, match)
-        self._draw_players(surface, match)
-        self._draw_effects(surface, match)
+        self._draw_bomb(self._world, match)
+        self._draw_players(self._world, match)
+        self._draw_effects(self._world, match)
+        self._present_world(surface)
         self._draw_topbar(surface, match)
         self._draw_killfeed(surface, match)
         self._draw_messages(surface, match)
         self._draw_sidebar(surface, match, speed_label, paused,
                            standings=standings, progress=progress,
-                           protocol_path=protocol_path)
+                           protocol_path=protocol_path,
+                           zoom=round(self.camera_zoom * 100))
 
         if paused:
             self._banner(surface, "ПАУЗА", "ПРОБЕЛ — продолжить", WARN)

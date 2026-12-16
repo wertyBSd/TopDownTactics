@@ -20,11 +20,9 @@ from engine.sandbox import BotTimeout
 from engine.tournament import Tournament
 from ui import renderer
 from ui.renderer import (
-    BG,
     BAD,
     GOOD,
     MAP_W,
-    PANEL_BG,
     SCREEN_H,
     SCREEN_W,
     SIDE_COLORS,
@@ -42,11 +40,20 @@ from ui.renderer import (
 class App:
     def __init__(self) -> None:
         pygame.init()
-        pygame.display.set_caption("Top-Down Tactics — боты против ботов")
-        self.screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
+        pygame.display.set_caption("Top-Down Tactics — Верона: боты против ботов")
+        self.canvas = pygame.Surface((SCREEN_W, SCREEN_H))
+        self.display = pygame.display.set_mode((SCREEN_W, SCREEN_H),
+                                               pygame.RESIZABLE)
+        self.screen = self.canvas
         self.clock = pygame.time.Clock()
         self.renderer = Renderer()
         self.running = True
+        self.fullscreen = False
+        self.window_size = (SCREEN_W, SCREEN_H)
+        self._present_scale = 1.0
+        self._present_offset = (0, 0)
+        self._panning = False
+        self._pan_last = (0.0, 0.0)
         self.screen_name = "menu"
         self._buttons: List[Tuple[pygame.Rect, Callable[[], None]]] = []
 
@@ -62,7 +69,7 @@ class App:
 
         self.match: Optional[Match] = None
         self.tournament: Optional[Tournament] = None
-        self.speed = 2
+        self.speed = 1
         self.paused = False
         self._accumulator = 0.0
         self._background = self._build_background()
@@ -192,6 +199,9 @@ class App:
         draw_text(self.screen, self.renderer.fonts.h2,
                   "Только боты. Только тактика. Побеждает лучший код.",
                   (SCREEN_W // 2, 162), SIDE_COLORS[config.ATTACK], align="center")
+        draw_text(self.screen, self.renderer.fonts.small_bold,
+                  "Верона · Италия — черепичные крыши, брусчатка и узкие улицы",
+                  (SCREEN_W // 2, 192), TEXT_FAINT, align="center")
 
         x, w, h = 190, 460, 66
         self._button(pygame.Rect(x, 270, w, h), "Одиночный матч",
@@ -241,7 +251,7 @@ class App:
                       "Положите минимум два бота в папку bots/ и перезапустите.",
                       (SCREEN_W // 2, status_y + 52), WARN, align="center")
         draw_text(self.screen, self.renderer.fonts.tiny,
-                  "ENTER — матч · T — турнир · ESC — выход",
+                  "ENTER — матч · T — турнир · F11 — полный экран · ESC — выход",
                   (SCREEN_W // 2, SCREEN_H - 26), TEXT_FAINT, align="center")
 
     def _goto_match_setup(self) -> None:
@@ -437,10 +447,11 @@ class App:
                            seed=seed if seed is not None else random.randrange(1, 10 ** 9))
         self.tournament = None
         self.screen_name = "match"
-        self.speed = 2
+        self.speed = 1
         self.paused = False
         self._accumulator = 0.0
         self._buttons = []
+        self.renderer.reset_camera()
 
     def _start_tournament(self) -> None:
         if len(self.tournament_selection) < 2:
@@ -455,10 +466,11 @@ class App:
         self.tournament = Tournament(self.tournament_specs,
                                      team_size=self.team_size)
         self.screen_name = "tournament"
-        self.speed = 5
+        self.speed = 1
         self.paused = False
         self._accumulator = 0.0
         self._buttons = []
+        self.renderer.reset_camera()
 
     # ------------------------------------------------------------------
     # Продвижение симуляции
@@ -539,20 +551,110 @@ class App:
         self._draw_toast()
 
     # ------------------------------------------------------------------
-    # Ввод
+    # Ввод, окно, масштабирование холста, камера
     # ------------------------------------------------------------------
+    def _to_canvas(self, pos: Tuple[int, int]) -> Tuple[int, int]:
+        scale = self._present_scale or 1.0
+        offset_x, offset_y = self._present_offset
+        return (int((pos[0] - offset_x) / scale),
+                int((pos[1] - offset_y) / scale))
+
+    def _in_map(self, pos: Tuple[int, int]) -> bool:
+        return 0 <= pos[0] < MAP_W and 0 <= pos[1] < MAP_H
+
+    def _toggle_fullscreen(self) -> None:
+        self.fullscreen = not self.fullscreen
+        if self.fullscreen:
+            self.window_size = self.display.get_size()
+            info = pygame.display.Info()
+            self.display = pygame.display.set_mode(
+                (max(SCREEN_W, info.current_w), max(SCREEN_H, info.current_h)),
+                pygame.FULLSCREEN)
+        else:
+            self.display = pygame.display.set_mode(self.window_size,
+                                                   pygame.RESIZABLE)
+
+    def _present(self) -> None:
+        """Рисует логический холст 1600×800 в окно с сохранением пропорций."""
+        win_w, win_h = self.display.get_size()
+        scale = min(win_w / SCREEN_W, win_h / SCREEN_H)
+        width = max(1, int(SCREEN_W * scale))
+        height = max(1, int(SCREEN_H * scale))
+        x = (win_w - width) // 2
+        y = (win_h - height) // 2
+        self._present_scale = scale
+        self._present_offset = (x, y)
+        if x > 0 or y > 0:
+            self.display.fill((0, 0, 0))
+        if abs(scale - 1.0) < 1e-3 and (width, height) == (SCREEN_W, SCREEN_H):
+            self.display.blit(self.canvas, (x, y))
+        else:
+            scaled = pygame.transform.smoothscale(self.canvas, (width, height))
+            self.display.blit(scaled, (x, y))
+
+    def _zoom(self, factor: float,
+              screen_pos: Optional[Tuple[int, int]] = None) -> None:
+        if self.screen_name not in ("match", "tournament"):
+            return
+        self.renderer.zoom_at(factor, screen_pos)
+
+    def _pan_with_keys(self, dt: float) -> None:
+        if self.screen_name not in ("match", "tournament"):
+            return
+        keys = pygame.key.get_pressed()
+        dx = (1 if keys[pygame.K_RIGHT] or keys[pygame.K_d] else 0) - \
+             (1 if keys[pygame.K_LEFT] or keys[pygame.K_a] else 0)
+        dy = (1 if keys[pygame.K_DOWN] or keys[pygame.K_s] else 0) - \
+             (1 if keys[pygame.K_UP] or keys[pygame.K_w] else 0)
+        if dx == 0 and dy == 0:
+            return
+        speed = 780.0 / max(0.3, self.renderer.camera_zoom)
+        self.renderer.pan(dx * speed * dt, dy * speed * dt)
+
     def handle_events(self) -> None:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
                 return
-            if event.type == pygame.KEYDOWN:
+            if event.type == pygame.VIDEORESIZE and not self.fullscreen:
+                self.window_size = (max(800, event.w), max(450, event.h))
+                self.display = pygame.display.set_mode(self.window_size,
+                                                       pygame.RESIZABLE)
+            elif event.type == pygame.KEYDOWN:
+                mods = pygame.key.get_mods()
+                if event.key in (pygame.K_F11, pygame.K_f) or (
+                        event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
+                        and mods & pygame.KMOD_ALT):
+                    self._toggle_fullscreen()
+                    continue
                 self._handle_key(event.key)
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                for rect, action in reversed(self._buttons):
-                    if rect.collidepoint(event.pos):
-                        action()
-                        break
+            elif event.type == pygame.MOUSEWHEEL:
+                if self.screen_name in ("match", "tournament"):
+                    pos = self._to_canvas(pygame.mouse.get_pos())
+                    if self._in_map(pos):
+                        factor = 1.12 ** event.y
+                        self._zoom(factor, pos)
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                pos = self._to_canvas(event.pos)
+                if event.button == 1:
+                    for rect, action in reversed(self._buttons):
+                        if rect.collidepoint(pos):
+                            action()
+                            break
+                elif event.button in (2, 3) and self._in_map(pos) \
+                        and self.screen_name in ("match", "tournament"):
+                    self._panning = True
+                    self._pan_last = (float(event.pos[0]), float(event.pos[1]))
+            elif event.type == pygame.MOUSEBUTTONUP:
+                if event.button in (2, 3):
+                    self._panning = False
+            elif event.type == pygame.MOUSEMOTION and self._panning:
+                scale = self._present_scale or 1.0
+                dx = (event.pos[0] - self._pan_last[0]) / scale
+                dy = (event.pos[1] - self._pan_last[1]) / scale
+                self._pan_last = (float(event.pos[0]), float(event.pos[1]))
+                zoom = max(0.3, self.renderer.camera_zoom)
+                self.renderer.pan(-dx / zoom, -dy / zoom)
 
     def _handle_key(self, key: int) -> None:
         name = self.screen_name
@@ -603,6 +705,12 @@ class App:
                 self.speed = 5
             elif key == pygame.K_0:
                 self.speed = "instant"
+            elif key in (pygame.K_EQUALS, pygame.K_PLUS, pygame.K_KP_PLUS):
+                self._zoom(1.15)
+            elif key in (pygame.K_MINUS, pygame.K_KP_MINUS):
+                self._zoom(1 / 1.15)
+            elif key in (pygame.K_c, pygame.K_HOME):
+                self.renderer.reset_camera()
             elif key == pygame.K_r and name == "match" and self.match is not None:
                 specs = (self.match.teams[0].spec, self.match.teams[1].spec)
                 self._start_match(specs[0], specs[1])
@@ -630,8 +738,10 @@ class App:
     # ------------------------------------------------------------------
     def update(self, real_dt: float) -> None:
         if self.screen_name == "match":
+            self._pan_with_keys(real_dt)
             self._advance_match(real_dt)
         elif self.screen_name == "tournament":
+            self._pan_with_keys(real_dt)
             self._advance_tournament(real_dt)
 
     def draw(self) -> None:
@@ -657,6 +767,7 @@ class App:
                 self.handle_events()
                 self.update(real_dt)
                 self.draw()
+                self._present()
                 pygame.display.flip()
         finally:
             self._close_run()
