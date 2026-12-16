@@ -273,6 +273,12 @@ class EconomyHelpersTests(unittest.TestCase):
         self.state["rules"] = {"grenade_limit": 4}
         self.assertEqual(api.plan_purchase(self.state, ["he", "smoke"]), ["he"])
 
+    def test_plan_purchase_limits_new_decoy(self):
+        self.state["shop"]["decoy"] = 50
+        self.assertEqual(api.plan_purchase(self.state, ["decoy", "decoy"]), ["decoy"])
+        self.state["me"]["grenades"]["other"] = 4
+        self.assertEqual(api.plan_purchase(self.state, ["decoy"]), [])
+
     def test_expected_ttk_accounts_for_misses_and_instant_first_shot(self):
         self.assertAlmostEqual(api.expected_ttk(25, 600, 100, 1.0), 0.3)
         self.assertAlmostEqual(api.expected_ttk(25, 600, 100, 0.5), 0.7)

@@ -6,7 +6,7 @@ import math
 from typing import Optional, Tuple
 
 from . import config
-from .entities import Grenade, Player
+from .entities import Decoy, Grenade, Player
 from .geometry import (
     angle_diff,
     angle_to,
@@ -294,7 +294,19 @@ def update_grenades(match, dt: float) -> None:
             explode_flash(match, grenade.tx, grenade.ty, owner)
         elif grenade.kind == "smoke":
             explode_smoke(match, grenade.tx, grenade.ty)
+        elif grenade.kind == "decoy":
+            match.decoys.append(Decoy(
+                grenade.tx, grenade.ty, grenade.team,
+                match.time + config.DECOY_DURATION, match.time,
+            ))
     match.grenades = remaining
+    for decoy in match.decoys:
+        while decoy.next_sound <= match.time and decoy.next_sound < decoy.until:
+            kind = "shot" if decoy.sounds_emitted % 2 == 0 else "step"
+            match.add_sound(decoy.x, decoy.y, kind, decoy.team, -1)
+            decoy.sounds_emitted += 1
+            decoy.next_sound += config.DECOY_SOUND_INTERVAL
+    match.decoys = [decoy for decoy in match.decoys if decoy.until > match.time]
 
 
 def explode_bomb(match, x: float, y: float) -> None:

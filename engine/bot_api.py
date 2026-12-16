@@ -644,7 +644,8 @@ def plan_purchase(state: dict, items: Sequence[str]) -> List[str]:
     money = me_info["money"]
     prices = state.get("shop", {})
     grenades = me_info["grenades"]
-    grenade_types = {"he", "smoke", "flash"} | set(grenades)
+    grenade_types = set(state.get("rules", {}).get(
+        "grenade_types", ("he", "smoke", "flash", "decoy"))) | set(grenades)
     grenade_count = sum(grenades.values())
     grenade_limit = state.get("rules", {}).get("grenade_limit", 4)
     plan: List[str] = []

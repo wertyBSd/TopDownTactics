@@ -215,6 +215,20 @@ class Bomb:
 
 
 @dataclass
+class Decoy:
+    x: float
+    y: float
+    team: str
+    until: float
+    next_sound: float
+    sounds_emitted: int = 0
+
+    @property
+    def pos(self) -> Tuple[float, float]:
+        return (self.x, self.y)
+
+
+@dataclass
 class Grenade:
     kind: str
     x: float

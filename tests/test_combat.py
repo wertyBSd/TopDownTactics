@@ -2,7 +2,7 @@ import math
 import types
 import unittest
 
-from engine import combat, config
+from engine import combat, config, economy
 from engine.match import Match
 from tests.helpers import IdleBot, make_match, player, put
 
@@ -12,6 +12,53 @@ def no_spread(match: Match) -> None:
 
 
 class DamageTests(unittest.TestCase):
+    def test_decoy_emits_observable_fake_sounds_and_expires(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        owner = player(match, 0)
+        observer = player(match, 1)
+        put(owner, 1030, 115)
+        put(observer, 1170, 115, 0)
+        self.assertTrue(economy.purchase(owner, "decoy")[0])
+        self.assertTrue(combat.throw_grenade(match, owner, "decoy", (1070, 115)))
+        self.assertEqual(owner.grenades["decoy"], 0)
+        match.time = 1.0
+        combat.update_grenades(match, config.GRENADE_TRAVEL)
+        self.assertEqual([sound["kind"] for sound in match.sounds], ["shot"])
+        self.assertEqual(owner.shots_fired, 0)
+        state = match.state_builder.build(observer)
+        self.assertEqual(state["decoys"], [])
+        self.assertEqual(state["sounds"][0]["type"], "shot")
+        observer.angle = math.pi
+        self.assertEqual(match.state_builder.build(observer)["decoys"][0]["pos"], (1070, 115))
+        match.time += config.DECOY_SOUND_INTERVAL
+        combat.update_grenades(match, config.DECOY_SOUND_INTERVAL)
+        self.assertEqual(match.sounds[-1]["kind"], "step")
+        match.time = 1.0 + config.DECOY_DURATION
+        combat.update_grenades(match, config.DECOY_DURATION)
+        self.assertEqual(len(match.sounds), 10)
+        self.assertEqual(match.decoys, [])
+
+    def test_decoys_are_removed_between_rounds(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        owner = player(match, 0)
+        self.assertTrue(economy.purchase(owner, "decoy")[0])
+        self.assertTrue(combat.throw_grenade(match, owner, "decoy", owner.pos))
+        combat.update_grenades(match, config.GRENADE_TRAVEL)
+        self.assertEqual(len(match.decoys), 1)
+        match._start_round(2)
+        self.assertEqual(match.decoys, [])
+
+    def test_decoy_inventory_does_not_persist_in_cached_state_after_death(self):
+        match = make_match()
+        self.addCleanup(match.close)
+        owner = player(match, 0)
+        self.assertTrue(economy.purchase(owner, "decoy")[0])
+        self.assertEqual(match.state_builder.build(owner)["me"]["grenades"]["decoy"], 1)
+        owner.strip_gear()
+        self.assertNotIn("decoy", match.state_builder.build(owner)["me"]["grenades"])
+
     def test_falloff(self):
         self.assertAlmostEqual(combat.damage_falloff(0, 1000), 1.0)
         self.assertAlmostEqual(combat.damage_falloff(1000, 1000), 0.7)

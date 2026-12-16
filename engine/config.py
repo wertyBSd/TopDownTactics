@@ -87,6 +87,8 @@ SHOT_HEAR_RADIUS = 950.0
 STEP_HEAR_RADIUS = 260.0
 STEP_INTERVAL = 0.32
 STEP_MIN_SPEED_MULT = 0.5
+DECOY_DURATION = 5.0
+DECOY_SOUND_INTERVAL = 0.5
 SOUND_MEMORY = 0.8             # сколько секунд звуки доступны боту
 # Насколько точно бот определяет направление на звук (градусы, половина
 # возможной ошибки). Стена увеличивает ошибку и уменьшает слышимость.

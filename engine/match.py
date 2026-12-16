@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import combat, config, economy, physics, round as round_rules
-from .entities import Bomb, DroppedWeapon, Grenade, Player
+from .entities import Bomb, Decoy, DroppedWeapon, Grenade, Player
 from .geometry import angle_to, v_dist, vec_from_angle
 from .loader import BotBundle, TeamSpec, instantiate_team
 from .map import GameMap, Smoke
@@ -113,6 +113,7 @@ class Match:
         self.weapon_seq = 0
         self.smokes: List[Smoke] = []
         self.grenades: List[Grenade] = []
+        self.decoys: List[Decoy] = []
         self.tracers: List[dict] = []
         self.impacts: List[dict] = []
         self.blasts: List[dict] = []
@@ -279,6 +280,7 @@ class Match:
         # Очистка временных эффектов между раундами.
         self.smokes.clear()
         self.grenades.clear()
+        self.decoys.clear()
         self.dropped_weapons.clear()
         self.tracers.clear()
         self.impacts.clear()

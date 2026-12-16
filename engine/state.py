@@ -154,6 +154,7 @@ class StateBuilder:
             "known_enemies": [],
             "sounds": [],
             "smokes": [],
+            "decoys": [],
             "ground_weapons": [],
             "bomb": {},
             "combat": {},
@@ -177,6 +178,7 @@ class StateBuilder:
         state["rules"] = {
             "honest_info": match.honest_info, "headshots": True,
             "grenade_limit": config.GRENADE_LIMIT,
+            "grenade_types": list(GRENADES),
             "grenade_speed_penalty": config.GRENADE_SPEED_PENALTY,
             "crouch_speed_mult": config.CROUCH_SPEED_MULT,
             "walk_speed_mult": config.WALK_SPEED_MULT,
@@ -543,6 +545,7 @@ class StateBuilder:
         if grenades is None:
             grenades = {}
             me_info["grenades"] = grenades
+        grenades.clear()
         grenades.update(player.grenades)
         me_info.update({
             "id": player.pid,
@@ -665,6 +668,11 @@ class StateBuilder:
             ]
         else:
             state["smokes"] = [(s.x, s.y, s.radius) for s in active_smokes]
+        state["decoys"] = [
+            {"pos": decoy.pos, "time_left": max(0.0, decoy.until - now)}
+            for decoy in match.decoys
+            if decoy.until > now and (not match.honest_info or self._player_visibility(player, decoy)[0])
+        ]
         spawns = match.map.spawns_for(player.side)
         if spawns:
             state["spawn"] = spawns[player.index % len(spawns)]

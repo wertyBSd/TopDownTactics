@@ -497,9 +497,13 @@ class Renderer:
         for grenade in match.grenades:
             gx, gy = grenade.pos
             color = {"he": (90, 150, 80), "smoke": (180, 184, 192),
-                     "flash": (250, 245, 210)}.get(grenade.kind, WHITE)
+                     "flash": (250, 245, 210), "decoy": (210, 165, 90)}.get(grenade.kind, WHITE)
             pygame.draw.circle(surface, (10, 12, 16), (int(gx), int(gy)), 5)
             pygame.draw.circle(surface, color, (int(gx), int(gy)), 4)
+        for decoy in match.decoys:
+            pos = (int(decoy.x), int(decoy.y))
+            pygame.draw.circle(surface, (10, 12, 16), pos, 5)
+            pygame.draw.circle(surface, (210, 165, 90), pos, 3)
         surface.blit(layer, (0, 0))
 
     # ------------------------------------------------------------------

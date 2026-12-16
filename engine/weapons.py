@@ -92,6 +92,7 @@ GRENADES: Dict[str, dict] = {
     "he": {"name": "Осколочная граната", "price": 300, "short": "HE"},
     "smoke": {"name": "Дымовая граната", "price": 300, "short": "SMK"},
     "flash": {"name": "Световая граната", "price": 200, "short": "FLS"},
+    "decoy": {"name": "Ложная граната", "price": 50, "short": "DCY"},
 }
 
 ARMOR_NAME = "Кевларовая броня"
