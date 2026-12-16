@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from engine.benchmark import run_benchmark, run_ladder
 from engine import combat, config
+from engine import bot_api
 from engine.loader import discover_bots
 from engine.map import GameMap
 from engine.match import Match
@@ -435,7 +436,7 @@ class BenchmarkTests(unittest.TestCase):
             report = json.loads(path.read_text(encoding="utf-8"))
             scenarios = report["scenarios"]
             self.assertEqual([item["scenario"] for item in scenarios],
-                             ["duel", "eco", "post_plant", "retake", "1v2", "3v5"])
+                             ["duel", "eco", "post_plant", "retake", "execute", "fake", "1v2", "3v5"])
             self.assertTrue(all(len(item["matches"]) == 2 for item in scenarios))
             self.assertTrue(all(not match["result"]["forfeits"]
                                 for item in scenarios for match in item["matches"]))
@@ -443,6 +444,27 @@ class BenchmarkTests(unittest.TestCase):
             self.assertTrue(all(match["result"]["round_history"][0]["bomb_planted"]
                                 for match in scenarios[3]["matches"]))
             self.assertEqual(scenarios[1]["summary"]["alpha"]["spending"], 0)
+
+    def test_execute_and_fake_scenarios_offer_reachable_active_sites(self):
+        scenarios = {scenario.name: scenario for scenario in benchmark_scenarios()}
+        execute, fake = scenarios["execute"], scenarios["fake"]
+        self.assertEqual((execute.team_sizes, fake.team_sizes), ((3, 3), (3, 3)))
+        for scenario in (execute, fake):
+            match = Match(make_spec("alpha"), make_spec("beta"), team_size=3,
+                          game_map=scenario.create_map(3), team_sizes=scenario.team_sizes)
+            try:
+                self.assertEqual({site.name for site in match.active_sites}, {"A", "B"})
+                for player in match.players:
+                    state = match.state_builder.build(player)
+                    for site in match.active_sites:
+                        path = bot_api.find_path(state, player.pos, site.pos)
+                        self.assertTrue(path, (scenario.name, player.name, site.name))
+                        self.assertLess(bot_api.dist(path[-1], site.pos), 1)
+            finally:
+                match.close()
+        a, b = [site.pos for site in fake.sites]
+        self.assertLess(bot_api.dist(fake.attack_spawns[0], a), bot_api.dist(fake.attack_spawns[0], b))
+        self.assertLess(bot_api.dist(fake.attack_spawns[2], b), bot_api.dist(fake.attack_spawns[2], a))
 
     def test_first_contact_is_measured_from_live_observations(self):
         with tempfile.TemporaryDirectory() as directory:

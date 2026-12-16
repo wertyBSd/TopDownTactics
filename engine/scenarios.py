@@ -265,6 +265,11 @@ def benchmark_scenarios() -> list[Scenario]:
         {"name": "retake", "team_sizes": {"attack": 2, "defense": 3},
          "planted_bomb": post_plant,
          "attack_spawns": attack_near, "defense_spawns": defense_near},
+        {"name": "execute", "team_sizes": {"attack": 3, "defense": 3},
+         "attack_spawns": attack_near, "defense_spawns": defense_near},
+        {"name": "fake", "team_sizes": {"attack": 3, "defense": 3},
+         "attack_spawns": [attack_near[0], attack_near[1], [1104, 624]],
+         "defense_spawns": [defense_near[0], defense_near[1], [944, 656]]},
         {"name": "1v2", "team_sizes": {"attack": 1, "defense": 2}},
         {"name": "3v5", "team_sizes": {"attack": 3, "defense": 5}},
     ]
