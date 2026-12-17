@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import random
 import time
@@ -22,7 +23,7 @@ from .sandbox import BotRunner, BotTimeout, get_log
 from .scenarios import ScenarioBomb, ScenarioLoadout
 from .state import StateBuilder
 from .stuck import StuckTracker
-from .trace import TraceWriter, world_snapshot
+from .trace import WORLD_SNAPSHOT_VERSION, TraceWriter, world_snapshot
 from .weapons import DEFAULT_WEAPON, GRENADES, WEAPONS
 
 CONTINUOUS_ACTION_KEYS = ("move", "aim", "aim_angle", "shoot", "knife", "reload",
@@ -240,7 +241,8 @@ class Match:
             trace_kind = getattr(self.trace, "kind", "replay")
             self.trace.write(
                 "header", format_version=1, kind=trace_kind,
-                world_snapshots=9 if trace_kind == "replay" else 0, seed=self.seed,
+                world_snapshots=WORLD_SNAPSHOT_VERSION if trace_kind == "replay" else 0,
+                seed=self.seed,
                 teams=[team.name for team in self.teams], team_size=self.team_size,
                 team_sizes=list(self.team_sizes), honest_info=self.honest_info,
                 mode=self.mode, site_policy=self.site_policy,
@@ -740,6 +742,7 @@ class Match:
 
         self._defusing_this_tick = False
         interval = max(1, int(config.BOT_THINK_INTERVAL))
+        legacy_action_order = getattr(self, "_legacy_action_order", False)
         actions = []
         for player in self.players:
             if not player.alive or player.runner is None:
@@ -752,7 +755,8 @@ class Match:
                 if self.stuck_tracker is not None:
                     self.stuck_tracker.finish(player.pid)
                 continue
-            if (self.tick_count + player.pid) % interval == 0:
+            phase = player.pid if legacy_action_order else player.index
+            if (self.tick_count + phase) % interval == 0:
                 state = self.state_builder.build(player)
                 if self.first_contacts[player.team_index] is None and state["enemies"]:
                     self.first_contacts[player.team_index] = self.round_state.duration
@@ -773,6 +777,16 @@ class Match:
         displaced = (physics.separate_teammates(
             self.players, self.map, dt, [fire for fire in self.fires if fire.until > self.time])
             if self.team_separation else set())
+        if not legacy_action_order:
+            # Use a separate deterministic schedule without consuming combat RNG.
+            order = hashlib.blake2b(
+                f"{self.seed}:{self.round_no}:{self.tick_count}".encode("ascii"),
+                digest_size=2).digest()
+            slots = max(self.team_sizes)
+            rotation = order[1] % slots
+            actions.sort(key=lambda item: (
+                (item[0].index - rotation) % slots,
+                item[0].team_index ^ ((order[0] >> item[0].index) & 1)))
         for player, action in actions:
             self._apply_action(player, action, dt, forced_move=player.pid in displaced)
         # Разминирование идёт, только пока кто-то его держит.

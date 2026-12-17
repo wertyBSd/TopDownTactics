@@ -16,6 +16,55 @@ def no_spread(match: Match) -> None:
 
 
 class DamageTests(unittest.TestCase):
+    def test_equal_lethal_shots_do_not_always_favor_first_team(self):
+        match = make_match(seed=37)
+        self.addCleanup(match.close)
+        first, second = match.teams[0].players[0], match.teams[1].players[0]
+        winners = []
+        with patch.object(config, "BOT_THINK_INTERVAL", 1), \
+                patch.object(match.rng, "uniform", return_value=0), \
+                patch.object(match.map, "ray_hits", return_value=[]), \
+                patch.object(match, "_call_bot",
+                             side_effect=lambda p, *args: {
+                                 "aim": second.pos if p is first else first.pos,
+                                 "shoot": True}):
+            for tick in range(1, 21):
+                put(first, 200, 400)
+                put(second, 300, 400)
+                for fighter in (first, second):
+                    fighter.set_weapon("ak47")
+                    fighter.hp = 1
+                    fighter.armor = 0
+                    fighter.fire_timer = 0
+                match.tick_count = tick
+                match._update_players(config.TICK_DT)
+                self.assertNotEqual(first.alive, second.alive)
+                winners.append(0 if first.alive else 1)
+        self.assertIn(0, winners)
+        self.assertIn(1, winners)
+        self.assertGreaterEqual(winners.count(0), 5)
+        self.assertGreaterEqual(winners.count(1), 5)
+
+    def test_opponents_with_same_index_think_on_same_ticks(self):
+        for size in (1, 3, 5):
+            with self.subTest(team_size=size):
+                match = make_match(team_size=size)
+                self.addCleanup(match.close)
+                calls = []
+
+                def decide(player, method, state):
+                    calls.append((player.team_index, player.index))
+                    return {}
+
+                with patch.object(match, "_call_bot", side_effect=decide):
+                    for tick in range(config.BOT_THINK_INTERVAL):
+                        calls.clear()
+                        match.tick_count = tick
+                        match._update_players(config.TICK_DT)
+                        self.assertEqual(
+                            {index for team, index in calls if team == 0},
+                            {index for team, index in calls if team == 1})
+
     def test_trade_kills_respect_window_and_round_boundary(self):
         match = make_match(team_size=2)
         self.addCleanup(match.close)

@@ -85,6 +85,38 @@ def legacy_collapse(entries):
 
 
 class TraceTests(unittest.TestCase):
+    def test_trace_replays_version_nine_with_legacy_action_order(self):
+        class DuelBot(IdleBot):
+            def update(self, state):
+                target = (1080, 115) if state["me"]["team"] == "alpha" else (1030, 115)
+                return {"aim": target, "shoot": True}
+
+        game_map = GameMap(attack_spawns=[(1030, 115)], defense_spawns=[(1080, 115)])
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.multiple(config, BUY_TIME=0.01, ROUND_TIME=10, WINS_TO_WIN=1):
+            path = Path(directory) / "legacy.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                trace = TraceWriter(stream)
+                match = Match(make_spec("alpha", DuelBot), make_spec("beta", DuelBot),
+                              team_size=1, seed=12, game_map=game_map, trace=trace)
+                match._legacy_action_order = True
+                try:
+                    result = match.run_to_end()
+                    trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
+                finally:
+                    match.close()
+            entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            entries[0]["world_snapshots"] = 9
+            calls = [entry for entry in entries if entry["type"] == "call"
+                     and entry["method"] == "update"]
+            self.assertTrue(any(entry["player"] == 0 for entry in calls))
+            self.assertTrue(any(entry["player"] == 1 for entry in calls))
+            self.assertTrue(any(entry["type"] == "world"
+                                and any(not player["alive"] for player in entry["state"]["players"])
+                                for entry in entries))
+            path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+            self.assertEqual(verify_replay(path)["score"], list(result.score))
+
     def test_cli_records_observations_actions_and_result_without_overwriting(self):
         class ActingBot(IdleBot):
             def on_round_start(self, state):
@@ -316,6 +348,7 @@ class TraceTests(unittest.TestCase):
                 trace = TraceWriter(stream)
                 match = Match(make_spec("alpha", WalkingBot), make_spec("beta"), team_size=1,
                               seed=12, game_map=game_map, trace=trace)
+                match._legacy_action_order = True
                 try:
                     result = match.run_to_end()
                     trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
@@ -342,6 +375,7 @@ class TraceTests(unittest.TestCase):
                 match = Match(make_spec("alpha", DroppingBot), make_spec("beta"), team_size=1,
                               seed=12, trace=trace)
                 match._legacy_interactions = True
+                match._legacy_action_order = True
                 try:
                     result = match.run_to_end()
                     trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)
@@ -400,6 +434,7 @@ class TraceTests(unittest.TestCase):
                 trace = TraceWriter(stream)
                 match = Match(make_spec("alpha"), make_spec("beta"), team_size=1,
                               seed=12, honest_info=False, trace=trace)
+                match._legacy_action_order = True
                 try:
                     result = match.run_to_end()
                     trace.write("result", result=result.to_dict(), bot_failures=match.bot_failures)

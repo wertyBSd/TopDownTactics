@@ -1,3 +1,22 @@
+# Top-Down Tactics v1.0.2
+
+## Fixes and additions
+
+- Fix a first-team action-order bias in simultaneous firefights. Opponents with
+  the same player index now decide on the same ticks, and deterministic
+  scheduling varies team action priority by seed, round, and tick. Actions
+  within each tick remain sequential.
+- Keep existing full replays compatible with the action order used when they
+  were recorded.
+- Make every loaded team accessible on the match and tournament setup screens
+  using the mouse wheel, `PgUp`/`PgDn`, `Home`/`End`, and list navigation buttons.
+- Improve `aegis_bot` with varied coordinated site and guard choices, more
+  considered post-plant responses, and HE grenade use.
+
+The simulation remains deterministic for a given seed and bot behavior.
+
+---
+
 # Top-Down Tactics v1.0.1
 
 ## Fixes and additions

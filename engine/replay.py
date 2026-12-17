@@ -10,7 +10,7 @@ from .loader import TeamSpec
 from .map import TILE, Cover, Door, GameMap, Ladder, Site
 from .match import Match
 from .scenarios import ScenarioBomb, ScenarioLoadout
-from .trace import world_snapshot
+from .trace import WORLD_SNAPSHOT_VERSION, world_snapshot
 
 
 class ReplayError(ValueError):
@@ -86,6 +86,7 @@ class _ReplayMatch(Match):
         self._legacy_object_levels = world_snapshots is None or world_snapshots < 7
         self._legacy_door_levels = world_snapshots is None or world_snapshots < 8
         self._legacy_collapse_observations = world_snapshots is None or world_snapshots < 9
+        self._legacy_action_order = world_snapshots is None or world_snapshots < 10
         super().__init__(*args, **kwargs)
         if self.world_snapshots:
             self.playback.check_world(self, self.world_snapshots)
@@ -144,7 +145,8 @@ def verify_replay(path: Path) -> dict:
         if header.get("kind") not in (None, "replay"):
             raise ReplayError("журнал содержит решения ботов, а не полный реплей")
         world_version = header.get("world_snapshots")
-        if world_version is not None and (type(world_version) is not int or world_version not in (1, 2, 3, 4, 5, 6, 7, 8, 9)):
+        if world_version is not None and (
+                type(world_version) is not int or not 1 <= world_version <= WORLD_SNAPSHOT_VERSION):
             raise ReplayError("неизвестная версия снимков мира")
         try:
             map_data = header["map"]

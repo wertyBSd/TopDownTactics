@@ -79,6 +79,7 @@ messages are not translated.
 | Menu | `Enter`: match; `T`: tournament; `Esc`: exit |
 | Team selection | click cards; `M`: random opponents; `S`: team size; `Enter`: start |
 | Tournament selection | click rows; select all/none; `S`: team size; `Enter`: start |
+| Team/tournament selection | wheel, `PgUp`/`PgDn`, `Home`/`End`, or list buttons: browse teams |
 | Match/tournament | `1`, `2`, `5`: playback speed; `0`: instant; `Space`: pause; `Esc`: menu |
 | Camera | wheel or `+`/`-`: zoom; arrows or `WASD`: pan; drag with right/middle mouse; `C`/`Home`: center |
 | Single match | `R`: restart with the same teams and seed |
@@ -179,7 +180,12 @@ outcomes are separate from suspicious episodes sampled about once per game
 second; inactivity and movement without progress do not prove a loss's cause.
 For interrupted full replays only rounds completed in the last snapshot count;
 interrupted decision logs cannot establish completed rounds. `aegis_bot` targets
-the bomb mode; compare improvements against the same opponents and seeds on
+the bomb mode. After planting, it spreads out, reacts to enemy steps and shots,
+and remembers a previously seen bomb position and defuse sound. Its coordinated
+site choices and guard positions vary between rounds; it can hold a clear view
+of the bomb instead of rushing a defuse sound. It also buys and uses HE grenades.
+It does not reveal hidden information or
+guarantee a win. Compare improvements against the same opponents and seeds on
 both sides.
 
 In `--mode hostage`, CT escorts a hostage from the first site to the CT spawn
@@ -408,9 +414,12 @@ tournament, HUD and camera.
 `engine` does not import `pygame`; the simulation can run without a display.
 The UI handles input and rendering only. One tick is always 1/60 second, and
 city decoration does not affect collision, raycasts, or objective positions.
-Randomness comes from `random.Random(seed)` in the match; bots receive a seed
-in `setup` and should use their own seeded RNG. Equal seeds and actions yield
-the same match. Tournament match seeds are `seed + index * 7919`.
+Combat randomness uses `random.Random(seed)`; action priority is derived
+independently from the seed, round and tick, varying which team acts first.
+Actions remain sequential within a tick. Opponents with
+the same player index decide on the same ticks. Bots receive a seed in `setup`
+and should use their own seeded RNG. Equal seeds and actions yield the same
+match. Tournament match seeds are `seed + index * 7919`.
 
 ```bash
 python -m unittest discover -s tests -t .

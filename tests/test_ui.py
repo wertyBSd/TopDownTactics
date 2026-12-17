@@ -104,6 +104,95 @@ class MapInputTests(unittest.TestCase):
                         else:
                             zoom.assert_not_called()
 
+    def test_setup_wheel_and_page_keys_reach_and_select_hidden_teams(self):
+        app = self.app
+        app.bots = [make_spec(f"bot_{i:02}") for i in range(39)]
+        app.tournament_selection = [app.bots[0]]
+        app.match_selection = [app.bots[0]]
+        app._buttons = []
+        app._bot_grid_row = 0
+        app.renderer = Mock()
+        app.screen = pygame.Surface((SCREEN_W, SCREEN_H))
+        app.language = "en"
+        app.screen_name = "tournament_setup"
+
+        with patch("pygame.event.get", return_value=[
+                pygame.event.Event(pygame.MOUSEWHEEL, y=-1)]):
+            app.handle_events()
+        self.assertEqual(app._bot_grid_row, 1)
+        app._handle_key(pygame.K_END)
+        with patch.object(app, "_checkbox_row") as draw_row, \
+                patch.object(app, "_button"), patch("ui.app.draw_text"):
+            app._draw_bot_grid(app.tournament_selection, mode="tournament")
+        drawn = [call.args[1] for call in draw_row.call_args_list]
+        self.assertIn(app.bots[-1], drawn)
+        app._buttons[drawn.index(app.bots[-1])][1]()
+        self.assertIn(app.bots[0], app.tournament_selection)
+        self.assertIn(app.bots[-1], app.tournament_selection)
+
+        app._handle_key(pygame.K_HOME)
+        self.assertEqual(app._bot_grid_row, 0)
+        app._handle_key(pygame.K_PAGEDOWN)
+        self.assertGreater(app._bot_grid_row, 0)
+        app._handle_key(pygame.K_PAGEUP)
+        self.assertEqual(app._bot_grid_row, 0)
+        app.screen_name = "match_setup"
+        app._handle_key(pygame.K_END)
+        self.assertGreater(app._bot_grid_row, 0)
+        with patch.object(app, "_card") as draw_card, \
+                patch.object(app, "_button"), patch("ui.app.draw_text"):
+            app._draw_bot_grid(app.match_selection, mode="match")
+        self.assertIn(app.bots[-1], [call.args[1] for call in draw_card.call_args_list])
+
+    def test_setup_scroll_clamps_to_available_rows(self):
+        self.app.bots = [make_spec(f"bot_{i:02}") for i in range(15)]
+        self.app._bot_grid_row = 0
+        self.app._buttons = []
+        self.app.screen_name = "tournament_setup"
+        self.app._handle_key(pygame.K_PAGEDOWN)
+        self.assertEqual(self.app._bot_grid_row, 1)
+        self.app._handle_key(pygame.K_PAGEDOWN)
+        self.assertEqual(self.app._bot_grid_row, 1)
+        self.app._handle_key(pygame.K_PAGEUP)
+        self.assertEqual(self.app._bot_grid_row, 0)
+
+    def test_setup_navigation_buttons_select_last_team_at_scaled_window_size(self):
+        pygame.font.init()
+        font = pygame.font.Font(None, 20)
+        app = self.app
+        app.bots = [make_spec(f"bot_{i:02}") for i in range(39)]
+        app.tournament_selection = []
+        app.screen_name = "tournament_setup"
+        app.language = "ru"
+        app.screen = pygame.Surface((SCREEN_W, SCREEN_H))
+        app.renderer = SimpleNamespace(fonts=SimpleNamespace(
+            body_bold=font, small_bold=font, tiny=font))
+        app._bot_grid_row = 0
+        app._buttons = []
+        app._present_scale = 0.5
+        app._present_offset = (10, 20)
+
+        def click(canvas_pos):
+            pos = (int(canvas_pos[0] * 0.5 + 10), int(canvas_pos[1] * 0.5 + 20))
+            event = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
+            with patch("pygame.event.get", return_value=[event]):
+                app.handle_events()
+
+        with patch("pygame.mouse.get_pos", return_value=(0, 0)):
+            app._draw_bot_grid(app.tournament_selection, mode="tournament")
+            click((1425, 668))
+            self.assertEqual(app._bot_grid_row, 7)
+            app._draw_bot_grid(app.tournament_selection, mode="tournament")
+            click((1425, 668))
+            self.assertEqual(app._bot_grid_row, 13)
+            app._draw_bot_grid(app.tournament_selection, mode="tournament")
+            click((410, 616))
+            self.assertIn(app.bots[-1], app.tournament_selection)
+            app._draw_bot_grid(app.tournament_selection, mode="tournament")
+            click((1205, 668))
+            self.assertEqual(app._bot_grid_row, 6)
+            self.assertIn(app.bots[-1], app.tournament_selection)
+
     def test_match_and_tournament_receive_information_mode(self):
         self.app.honest_info = False
         self.app.mode = "hostage"

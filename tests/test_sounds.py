@@ -129,10 +129,11 @@ class SoundObservationTests(unittest.TestCase):
 
     def test_stance_persists_between_bot_decisions(self):
         self.source.runner.bot.update = lambda state: {"walk": True, "move": (1, 0)}
-        self.match.tick_count = 2
+        self.match.tick_count = (-self.source.index) % config.BOT_THINK_INTERVAL
         self.match._update_players(0.01)
         self.assertTrue(self.source.walking)
-        self.match.tick_count = 3
+        self.source.runner.bot.update = lambda state: {}
+        self.match.tick_count += 1
         self.match._update_players(0.01)
         self.assertTrue(self.source.walking)
 

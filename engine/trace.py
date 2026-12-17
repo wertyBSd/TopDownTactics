@@ -6,8 +6,10 @@ import json
 from dataclasses import asdict
 from typing import TextIO
 
+WORLD_SNAPSHOT_VERSION = 10
 
-def world_snapshot(match, version: int = 9) -> dict:
+
+def world_snapshot(match, version: int = WORLD_SNAPSHOT_VERSION) -> dict:
     """Снимок состояния симуляции без экземпляров ботов и кэшей рендера."""
     players = []
     for player in match.players:

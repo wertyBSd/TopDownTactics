@@ -44,6 +44,8 @@ from ui.renderer import (
 SPLASH_HOLD_MS = 2000
 SPLASH_FADE_MS = 750
 ASSETS_DIR = config.ROOT_DIR / "ui" / "assets"
+BOT_GRID_COLUMNS = 2
+BOT_GRID_ROWS = 7
 
 
 class App:
@@ -83,6 +85,7 @@ class App:
         self.match_selection: List[TeamSpec] = []
         self.tournament_selection: List[TeamSpec] = []
         self.tournament_specs: List[TeamSpec] = []
+        self._bot_grid_row = 0
         self.reload_bots()
         self.notice = ""
         self.notice_until = 0.0
@@ -118,6 +121,7 @@ class App:
     def reload_bots(self) -> None:
         specs = discover_bots()
         self.bots = list(specs)
+        self._bot_grid_row = 0
         self.failed = [s for s in specs if not s.ok]
         self.tournament_selection = list(self.bots)
         if len(self.match_selection) < 2:
@@ -408,11 +412,13 @@ class App:
     def _goto_match_setup(self) -> None:
         self.screen_name = "match_setup"
         self.match_selection = list(self.bots[:2])
+        self._bot_grid_row = 0
         self._buttons = []
 
     def _goto_tournament_setup(self) -> None:
         self.screen_name = "tournament_setup"
         self.tournament_selection = list(self.bots)
+        self._bot_grid_row = 0
         self._buttons = []
 
     def _quit(self) -> None:
@@ -509,18 +515,19 @@ class App:
 
     # ------------------------------------------------------------------
     def _draw_bot_grid(self, selection: Sequence[TeamSpec], mode: str) -> None:
-        columns = 2
         card_w = 700
         card_h = 48
         gap_x = 80
         gap_y = 9
         start_x = 60
         start_y = 250
-        rows = 7
-        limit = columns * rows
-        for i, spec in enumerate(self.bots[:limit]):
-            col = i % columns
-            row = i // columns
+        self._bot_grid_row = min(self._bot_grid_row, self._max_bot_grid_row())
+        first = self._bot_grid_row * BOT_GRID_COLUMNS
+        limit = BOT_GRID_COLUMNS * BOT_GRID_ROWS
+        visible = self.bots[first:first + limit]
+        for i, spec in enumerate(visible):
+            col = i % BOT_GRID_COLUMNS
+            row = i // BOT_GRID_COLUMNS
             rect = pygame.Rect(start_x + col * (card_w + gap_x),
                                start_y + row * (card_h + gap_y), card_w, card_h)
             if mode == "match":
@@ -537,10 +544,29 @@ class App:
                 self._checkbox_row(rect, spec, checked)
                 self._buttons.append(
                     (rect, lambda s=spec: self._toggle_tournament_pick(s)))
-        if len(self.bots) > limit:
+        if self._max_bot_grid_row():
             draw_text(self.screen, self.renderer.fonts.tiny,
-                      self.tr("more_teams", count=len(self.bots) - limit),
-                      (start_x, start_y + rows * (card_h + gap_y) + 2), TEXT_FAINT)
+                      self.tr("bot_grid_range", start=first + 1,
+                              end=first + len(visible), total=len(self.bots)),
+                      (start_x, 658), TEXT_FAINT)
+            self._button(pygame.Rect(1100, 650, 200, 36), self.tr("bot_grid_previous"),
+                         lambda: self._scroll_bot_grid(-BOT_GRID_ROWS),
+                         enabled=self._bot_grid_row > 0,
+                         font=self.renderer.fonts.small_bold)
+            self._button(pygame.Rect(1310, 650, 230, 36), self.tr("bot_grid_next"),
+                         lambda: self._scroll_bot_grid(BOT_GRID_ROWS),
+                         enabled=self._bot_grid_row < self._max_bot_grid_row(),
+                         font=self.renderer.fonts.small_bold)
+
+    def _max_bot_grid_row(self) -> int:
+        total_rows = (len(self.bots) + BOT_GRID_COLUMNS - 1) // BOT_GRID_COLUMNS
+        return max(0, total_rows - BOT_GRID_ROWS)
+
+    def _scroll_bot_grid(self, rows: int) -> None:
+        row = max(0, min(self._max_bot_grid_row(), self._bot_grid_row + rows))
+        if row != self._bot_grid_row:
+            self._bot_grid_row = row
+            self._buttons = []
 
     def _draw_failed_note(self) -> None:
         if not self.failed:
@@ -858,6 +884,8 @@ class App:
                     if self._in_map(pos):
                         factor = 1.12 ** event.y
                         self._zoom(factor, pos)
+                elif self.screen_name in ("match_setup", "tournament_setup"):
+                    self._scroll_bot_grid(-event.y)
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 pos = self._to_canvas(event.pos)
                 if event.button == 1:
@@ -904,6 +932,20 @@ class App:
             elif key == pygame.K_s:
                 self._goto_settings()
             return
+
+        if name in ("match_setup", "tournament_setup"):
+            if key == pygame.K_PAGEDOWN:
+                self._scroll_bot_grid(BOT_GRID_ROWS)
+                return
+            if key == pygame.K_PAGEUP:
+                self._scroll_bot_grid(-BOT_GRID_ROWS)
+                return
+            if key == pygame.K_HOME:
+                self._scroll_bot_grid(-len(self.bots))
+                return
+            if key == pygame.K_END:
+                self._scroll_bot_grid(len(self.bots))
+                return
 
         if name == "match_setup":
             if key in (pygame.K_RETURN, pygame.K_KP_ENTER):
